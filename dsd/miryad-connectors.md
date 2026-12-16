@@ -6,7 +6,9 @@ Fournir à l'écosystème miryad des **clients standardisés** vers des services
 embarquer la partie serveur web de `miryad-core`. Une CLI, une bibliothèque hôte (`lymaille`, `miryad-core`) ou un
 script Rhai obtiennent le même client, avec le même contrat.
 
-Le premier usage visé est un harnais LLM tenant le rôle d'une secrétaire personnelle : mail, agenda, contacts, tâches.
+Le premier usage visé est `mesylf`, un hôte `miryad-core` personnel orienté assistance LLM : une app par axe, une vue du
+jour et des apps de projet créées par l'utilisateur (DSD `mesylf`, dépôt voisin). Un harnais LLM en CLI reste un autre
+consommateur.
 
 ## Scope and Boundary
 
@@ -23,6 +25,7 @@ Hors Domain :
 
 - **Hôte** : le code Rust qui configure un client (endpoints, identifiants, plafonds) et le remet à son usage.
 - **CLI** : un hôte sans serveur web ni moteur de script.
+- **`mesylf`** : un hôte qui tient un cache local et restreint ce que chaque app peut voir.
 - **Script** : du Rhai, éventuellement écrit ou piloté par un LLM, qui n'agit qu'à travers ce que l'hôte lui remet.
 
 ## Terminology
@@ -120,6 +123,15 @@ stocke rien ; elle donne de quoi tenir ce cache à jour.
   distante et le critère sémantique est refusé (`miryad-connectors#FR-12`).
     - **Source:** user instruction, 2026-12-16
 
+## Host Scoping Requirements
+
+- **FR-21 - MUST:** L'hôte peut remettre à un script une façade **restreinte** (comptes choisis et filtre obligatoire)
+  que le script ne peut pas élargir, lecture par identifiant comprise.
+    - **Source:** proposition du 2026-12-16, à ratifier ; DSD `mesylf`, `mesylf/apps#FR-3`
+- **FR-22 - MUST:** Un élément porte, quand sa source la fournit, une clé de corrélation indépendante de son identifiant
+  (`Message-ID` pour le mail, `UID` iCalendar et vCard).
+    - **Source:** proposition du 2026-12-16, à ratifier ; DSD `mesylf`, `mesylf/data#FR-2`
+
 ## Quality, Security and Constraints
 
 - **NFR-1 - MUST:** La feature d'un client seule ne tire pas `rhai` dans le graphe de dépendances.
@@ -191,6 +203,12 @@ stocke rien ; elle donne de quoi tenir ce cache à jour.
     - **Alternatives:** Recherche entièrement chez l'hôte : un script aurait deux recherches différentes.
     - **Source:** user instruction, 2026-12-16
 
+- **DEC-12 - Les écritures sont prévues dès le modèle**
+    - **Context:** La lecture seule vient d'abord (`FR-6`), mais `mesylf` attend ensuite des écritures de l'utilisateur et
+      du LLM, avec des droits différents.
+    - **Decision:** Les types et façades sont conçus pour recevoir les écritures sans casser la lecture.
+    - **Source:** proposition du 2026-12-16, à ratifier
+
 ## Solutions
 
 | Solution | Responsabilité | Ordre |
@@ -213,6 +231,8 @@ stocke rien ; elle donne de quoi tenir ce cache à jour.
 
 - **Gmail :** les mails Gmail doivent passer par un connecteur spécialisé (user instruction, 2026-12-16). Sa forme est
   `TBD` ; voir `miryad-connectors/mail`.
-- **Ordre après `mail` :** agenda, contacts ou tâches — `TBD`.
+- **Ordre des lots :** `mesylf` propose une tranche fine (mail, agenda, tâches, un compte chacun) avant tout
+  approfondissement du mail (DSD `mesylf`, `DEC-3`), ce qui modifierait `DEC-3` ici. `TBD`. Le lot mail est en pause
+  avant spec.
 - **`chrono` :** `cargo deny` le signale non maintenu (`RUSTSEC-2026-0543`). `vynil-core` en dépend, ses types Rhai de
   date compris ; les façades n'exposent pas de type `chrono`.

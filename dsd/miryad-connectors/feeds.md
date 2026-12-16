@@ -8,7 +8,8 @@ comportement.
 ## Scope
 
 Le contrat de `vynil-core` `src/feeds.sdd`. Le module `feeds` de `miryad-core` (abonnements, stockage, garde réseau) est
-une autre chose et reste où il est.
+une autre chose et reste où il est. L'app de flux de `mesylf` s'appuie sur ce module, pas sur cette Solution
+(`mesylf/data#DEC-2`, proposition).
 
 ## Requirements
 
