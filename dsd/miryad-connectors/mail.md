@@ -22,7 +22,8 @@ Les exigences d'accès unifié (`miryad-connectors#FR-8` à `#FR-13`) s'applique
     - **Source:** ISSUE vynil-org/vynil-core#60 ; RFC 8620
     - **Verified by:** `AC-1`
 - **FR-3 - MUST:** Le sondage JMAP s'appuie sur `state` et `Email/changes`. Un curseur que le serveur refuse
-  (`cannotCalculateChanges`, ou `invalidArguments` sur `sinceState`) provoque une relecture, pas une erreur.
+  (`cannotCalculateChanges`, ou `invalidArguments` sur `sinceState`) produit un `reset` (`miryad-connectors#FR-15`),
+  pas une erreur.
     - **Source:** miryad-connectors#FR-5 ; RFC 8620 ; observation ci-dessous
     - **Verified by:** `AC-2`
 - **FR-4 - MUST:** L'hôte peut fournir la CA de confiance d'un compte.
@@ -53,12 +54,55 @@ Observed in: Stalwart 1.0.1, paquet `box` `mail/stalwart` 0.1.9, sans SSO, le 20
 - Un `sinceState` invalide rend `invalidArguments`. L'analyse est permissive : `nimporte` est lu comme le state `n`.
 - Le certificat peut être signé par une CA privée.
 
-## IMAP (connecteur ultérieur, contraintes sur le modèle)
+## Modèle neutre
 
-- Un message est dans un seul dossier en IMAP, dans plusieurs boîtes en JMAP (et sous plusieurs libellés chez Gmail).
-- L'identifiant IMAP change au déplacement ; les fils de discussion n'y sont pas garantis.
-- Le sondage s'appuie sur `UIDVALIDITY`/`UID`, et `HIGHESTMODSEQ` avec CONDSTORE/QRESYNC ; un changement
-  d'`UIDVALIDITY` provoque une relecture (ISSUE vynil-org/vynil-core#60, point 1).
+Proposition issue de la confrontation ci-dessous, à ratifier avant la spec.
+
+- **Identifiant :** opaque, qualifié par le compte. Le `Message-ID` est rendu à part comme clé de rapprochement, sans
+  garantie d'unicité.
+- **Boîtes :** un message appartient à **un ou plusieurs** conteneurs. Chaque boîte a un rôle facultatif (`inbox`,
+  `sent`, `drafts`, `trash`, `junk`, `archive`, `all`).
+- **Marques :** `seen`, `flagged`, `answered`, `draft`, plus des mots-clés libres.
+- **Fil :** `thread_id` facultatif.
+- **Critères de recherche communs :** `text`, `from`, `to`, `subject`, `since`, `before`, `unread`, `flagged`, boîte
+  (par rôle ou identifiant). Les autres (`has_attachment`…) sont refusés par les comptes qui ne les gèrent pas.
+- **Portée par défaut :** toutes les boîtes sauf `trash` et `junk`.
+- **Correspondance textuelle :** celle du serveur. La façade ne promet ni sous-chaîne ni pertinence ; les résultats de
+  plusieurs comptes sont triés par date.
+- **Dates :** instants précis. Un connecteur dont le serveur filtre au jour (IMAP) affine lui-même.
+
+## Confrontation à IMAP et Gmail (2026-12-16)
+
+| Sujet | JMAP | IMAP | Gmail |
+|---|---|---|---|
+| Id stable | oui | seulement avec `OBJECTID` ; sinon dossier + `UIDVALIDITY` + `UID` | `X-GM-MSGID` |
+| Conteneurs | plusieurs boîtes | un dossier | libellés, exposés comme dossiers |
+| Fil | `threadId` | absent sans `OBJECTID` | `X-GM-THRID` |
+| Modifications | `Email/changes` | `CONDSTORE` | `history.list` (API) |
+| Suppressions | `Email/changes` | `QRESYNC`, sinon comparer les `UID` | `history.list` (API) |
+| Historique perdu | refus du `state` | `UIDVALIDITY` changé | `404`, resynchronisation |
+| Recherche | tous les comptes d'un coup | dossier par dossier, au jour près | `X-GM-RAW` ou `q` |
+
+Observé sur Stalwart 1.0.1 (IMAP, 2026-12-16) :
+
+- `CONDSTORE`, `QRESYNC`, `SPECIAL-USE`, `THREAD=REFERENCES` et `OBJECTID+` sont annoncés.
+- Les identifiants se lisent par `FETCH … (OBJECTID)` ; la syntaxe `EMAILID` de la RFC 8474 est refusée. `EMAILID` et
+  `THREADID` égalent les ids JMAP et survivent à la copie ; l'`UID` change à chaque déplacement.
+- La recherche porte sur des mots ou des adresses entières, en IMAP comme en JMAP : `alice` ne trouve pas
+  `alice@rennes.home`, `bonj` ne trouve pas `bonjour`.
+- En JMAP, marquer ou déplacer un message le rend dans `updated`, sans dire ce qui a changé.
+
+Gmail, d'après la documentation Google consultée le 2026-12-16 :
+
+- L'IMAP reste offert, avec OAuth ([transition](https://knowledge.workspace.google.com/admin/sync/transition-from-less-secure-apps-to-oauth)) ;
+  les mots de passe d'application y sont encore cités comme exception.
+- Extensions : `X-GM-MSGID`, `X-GM-THRID`, `X-GM-LABELS`, `X-GM-RAW` ([page](https://developers.google.com/workspace/gmail/imap/imap-extensions)),
+  qui ne dit rien de `CONDSTORE`/`QRESYNC` — `TBD`, à vérifier sur un compte réel.
+- L'IMAP exige le scope complet `https://mail.google.com/` ; l'API offre `gmail.readonly`. Les deux sont « restreints »
+  ([scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)).
+- Une application externe en mode « Testing » reçoit des jetons de rafraîchissement de **7 jours**
+  ([OAuth](https://developers.google.com/identity/protocols/oauth2)). Un usage personnel ou limité (moins de 100
+  utilisateurs) est dispensé de vérification ([aide](https://support.google.com/cloud/answer/13464323)).
 
 ## Testing
 
@@ -73,8 +117,10 @@ Observed in: Stalwart 1.0.1, paquet `box` `mail/stalwart` 0.1.9, sans SSO, le 20
 
 ## Open Issues
 
-- **Modèle neutre :** types, noms des fonctions et critères de recherche communs `TBD`, confrontés à IMAP avant la spec.
+- **Gmail, connecteur :** IMAP avec `XOAUTH2` et extensions `X-GM-*`, ou API Gmail. Recommandation : IMAP, qui sert aussi
+  les autres serveurs ; l'API devient préférable si l'absence de `QRESYNC` se confirme ou si l'accès en lecture seule
+  doit être garanti par le jeton.
+- **Fournisseur de recherche (`miryad-connectors#FR-20`) :** forme du trait, fusion avec les résultats distants quand le
+  cache est partiel, et fraîcheur annoncée — `TBD`, à fixer avec le modèle neutre.
+- **Texte à indexer :** un message seulement HTML doit être converti en texte par quelqu'un (hôte ou crate) — `TBD`.
 - **Authentification :** Basic (mot de passe applicatif) ou Bearer (OIDC) selon le compte — `TBD`.
-- **Gmail :** les sources consultées le 2026-12-16 annoncent la fin de Gmailify et du relevé POP d'autres comptes, pas
-  celle de l'accès IMAP (avec OAuth). Aucune annonce primaire de Google lue : `TBD`. Selon la réponse, connecteur IMAP
-  avec `XOAUTH2` ou API Gmail. [Source secondaire](https://www.captaindns.com/en/blog/gmail-pop-checkmail-2026).

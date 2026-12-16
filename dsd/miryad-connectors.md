@@ -92,6 +92,34 @@ Ils s'appliquent aux quatre axes (`miryad-connectors/mail`, `/contacts`, `/calen
   ne l'invalide pas.
     - **Source:** proposition acceptée le 2026-12-16 ; miryad-connectors#FR-5
 
+## Synchronisation Requirements
+
+L'hôte peut tenir un cache local, partiel, des données d'un axe (pour la recherche vectorielle entre autres). La crate ne
+stocke rien ; elle donne de quoi tenir ce cache à jour.
+
+- **FR-14 - MUST:** Un sondage rend les éléments **créés, modifiés et supprimés**, pas seulement les nouveautés, avec le
+  curseur suivant et un indicateur qu'il reste des changements.
+    - **Source:** user instruction, 2026-12-16 (cache local)
+- **FR-15 - MUST:** Quand les changements ne peuvent plus être calculés pour un compte, le sondage le **signale**
+  (`reset`) : l'hôte sait qu'il doit resynchroniser et purger ce qui n'est plus rendu. Jamais une relecture silencieuse.
+    - **Source:** miryad-connectors#FR-14 ; miryad-connectors#NFR-4
+- **FR-16 - MUST:** L'hôte peut énumérer un compte par pages bornées (amorçage, partiel ou total) et relire des éléments
+  par lot d'identifiants.
+    - **Source:** miryad-connectors#FR-14
+- **FR-17 - MUST:** Les types neutres sont sérialisables (`serde`), pour être stockés par l'hôte.
+    - **Source:** miryad-connectors#FR-14
+- **FR-18 - MUST:** Chaque compte déclare la stabilité de ses identifiants : **stables** (l'élément garde son id en
+  changeant de conteneur) ou **liés au conteneur** (un déplacement vaut suppression puis création).
+    - **Source:** miryad-connectors#FR-14 ; `miryad-connectors/mail`, section Confrontation
+- **FR-19 - MUST:** L'hôte fournit les secrets par une source appelée au besoin, pas seulement par une valeur fixe : les
+  jetons OAuth expirent.
+    - **Source:** ASSUMPTION: Gmail et les comptes OIDC imposent des jetons courts
+
+- **FR-20 - MUST:** L'hôte peut brancher sur un axe un **fournisseur de recherche** adossé à son cache : la même
+  recherche de la façade, en Rust comme en Rhai, offre alors la recherche sémantique. Sans fournisseur, la recherche reste
+  distante et le critère sémantique est refusé (`miryad-connectors#FR-12`).
+    - **Source:** user instruction, 2026-12-16
+
 ## Quality, Security and Constraints
 
 - **NFR-1 - MUST:** La feature d'un client seule ne tire pas `rhai` dans le graphe de dépendances.
@@ -154,6 +182,14 @@ Ils s'appliquent aux quatre axes (`miryad-connectors/mail`, `/contacts`, `/calen
     - **Decision:** `mail`, `contacts`, `calendar`, `tasks` portent les façades ; `<axe>-<protocole>` (ex. `mail-jmap`)
       ajoute un connecteur et implique son axe.
     - **Source:** proposition du 2026-12-16, à ratifier à la relecture
+
+- **DEC-11 - La crate synchronise et délègue, elle ne stocke ni n'indexe**
+    - **Context:** L'hôte tient un cache local partiel, avec recherche vectorielle.
+    - **Decision:** La crate fournit les différences (`FR-14` à `FR-18`) et un point d'extension de recherche (`FR-20`).
+      Stockage, embeddings et index sont à l'hôte. Le point d'extension est réservé dès le modèle du mail et livré après
+      le premier lot.
+    - **Alternatives:** Recherche entièrement chez l'hôte : un script aurait deux recherches différentes.
+    - **Source:** user instruction, 2026-12-16
 
 ## Solutions
 
