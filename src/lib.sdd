@@ -1,0 +1,23 @@
+Spec: lib
+
+Purpose:
+  Racine de la crate : documentation, gating des modules clients par feature, exemption de test du harnais.
+
+Owns:
+  ./lib.rs
+
+References:
+  ../dsd/miryad-connectors.md — `DEC-2`, `FR-1`
+  ../tooling.sdd
+
+Must:
+  Déclarer chaque module client sous `#[cfg(feature = "<client>")]`, avec `cfg_attr(docsrs, doc(cfg(..)))`.
+  Porter l'exemption `cfg(test)` de la famille stricte du harnais.
+
+Must not:
+  Contenir une logique de client.
+
+Scenario: la crate sans feature compile
+  Given aucune feature activée
+  When `cargo clippy --no-default-features --all-targets -- -D warnings` est lancé
+  Then la commande réussit

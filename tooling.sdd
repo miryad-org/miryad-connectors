@@ -1,0 +1,35 @@
+Spec: Harnais qualité (clippy, rustfmt, lints)
+
+Platform: Rust 1.100.1 épinglé par rust-toolchain.toml, table [lints] de Cargo.toml
+
+Purpose:
+  Harnais de guidage des agents et batterie à repasser verte avant toute clôture de tâche. Repris de `miryad-core`.
+
+Owns:
+  ./rustfmt.toml
+  ./rust-toolchain.toml
+
+Can modify:
+  ./Cargo.toml — table `[lints]` seulement
+  ./src/lib.rs — en-tête d'exemption `cfg(test)` seulement
+
+Must:
+  Tenir en `deny` les groupes `pedantic` et `cargo` et la famille stricte : `unwrap_used`, `expect_used`, `panic`,
+    `unreachable`, `dbg_macro`, `todo`, `unimplemented`, `print_stdout`, `print_stderr`, `arithmetic_side_effects`,
+    `indexing_slicing`, `unwrap_in_result`, `panic_in_result_fn` ; `unsafe_code = "forbid"`, `missing_docs = "deny"`.
+  Tolérer la famille stricte uniquement sous `cfg(test)`.
+  Batterie : `cargo test` et `cargo clippy --all-targets -- -D warnings` sur trois profils (défaut,
+    `--no-default-features`, `--all-features`) ; `cargo hack --each-feature clippy -- -D warnings` ;
+    `cargo fmt --check` ; `npx specdd lint`.
+  Prouver, pour chaque client, que sa feature seule ne tire pas `rhai` : `cargo tree --no-default-features
+    --features <client> -e normal -i rhai` rend une sortie standard vide (DSD `miryad-connectors` `NFR-1`).
+
+Must not:
+  Accepter un `#[allow]` d'un lint du harnais en production sans une ligne de justification citant la spec.
+  Baisser le niveau d'un lint sans décision du développeur principal.
+  Introduire une option rustfmt instable.
+
+Scenario: unwrap en production
+  Given un `.unwrap()` ajouté hors `cfg(test)`
+  When le harnais clippy tourne
+  Then la commande échoue

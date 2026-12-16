@@ -1,0 +1,42 @@
+[package]
+name = "miryad-connectors"
+version = "0.1.0"
+edition = "2024"
+description = "Standard protocol clients for the miryad ecosystem, with an async Rust face and an optional Rhai face"
+license = "BSD-3-Clause"
+repository = "https://github.com/miryad-org/miryad-connectors"
+documentation = "https://docs.rs/miryad-connectors"
+readme = "README.md"
+keywords = ["jmap", "caldav", "rhai", "client", "cli"]
+categories = ["api-bindings"]
+exclude = [".github/*", ".specdd/*", ".opencode/*", "dsd/*", "**/*.sdd"]
+
+# Harnais contractualisé par tooling.sdd.
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+cargo = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+arithmetic_side_effects = "deny"
+indexing_slicing = "deny"
+unwrap_in_result = "deny"
+panic_in_result_fn = "deny"
+# Doublons de versions imposés par les dépendances amont.
+multiple_crate_versions = { level = "allow", priority = 1 }
+
+# Une feature par client, hors `default`, ajoutée par son lot (DSD `miryad-connectors` `DEC-2`).
+[features]
+default = []
+
+[dependencies]

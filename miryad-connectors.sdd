@@ -1,0 +1,43 @@
+Spec: miryad-connectors
+
+Platform: Rust edition 2024, toolchain épinglée par rust-toolchain.toml
+
+Purpose:
+  Clients standardisés de l'écosystème miryad : face Rust async typée, face Rhai optionnelle, utilisables depuis une
+    CLI sans serveur web (DSD `miryad-connectors`).
+
+Structure:
+  ./src/: un module par client, chaque fichier `.rs` avec sa spec `.sdd`
+  ./tests/: crates d'intégration, rattachées à la spec du contrat exercé
+  ./dsd/: Domain et Solutions
+  ./: specs transverses `tooling.sdd` et `.github/workflows/workflows.sdd`
+
+Owns:
+  ./Cargo.toml
+  ./Cargo.lock
+  ./README.md
+  ./LICENSE
+  ./.gitignore
+  ./.cargo/audit.toml
+  ./AGENTS.md
+  ./CLAUDE.md
+  ./opencode.json
+  ./dsd/miryad-connectors.md
+  ./dsd/miryad-connectors/*.md
+  ./.opencode/agents/*.md
+
+Can read:
+  ./.specdd/bootstrap.project.md
+
+References:
+  ./tooling.sdd
+  ./.github/workflows/workflows.sdd
+
+Must:
+  Faire approuver la spec d'un fichier de `src/` avant sa première ligne de code, et écrire les tests de ses `Scenario`
+    avant l'implémentation.
+  Garder chaque client derrière sa feature, hors `default`.
+
+Must not:
+  Dépendre de `miryad-core` ni de `lymaille` : ce sont des consommateurs.
+  Embarquer un serveur HTTP, une base de données ou un état persistant.

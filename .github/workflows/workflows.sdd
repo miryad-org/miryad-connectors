@@ -1,0 +1,25 @@
+Spec: CI
+
+Purpose:
+  Prouver en CI la batterie de `tooling.sdd` et publier la crate sur tag.
+
+Owns:
+  ./test.yml
+  ./audit.yml
+  ./publish.yml
+
+References:
+  ../../tooling.sdd
+
+Must:
+  `test.yml` : sur push et pull request vers `main`, jouer la batterie avec la toolchain épinglée.
+  `audit.yml` : audit RustSec informatif, jamais bloquant.
+  `publish.yml` : sur tag `v*`, vérifier que le tag égale la version de `Cargo.toml`, tester, puis publier.
+
+Must not:
+  Publier hors d'un tag.
+
+Scenario: tag incohérent
+  Given un tag `v0.2.0` sur un `Cargo.toml` en `0.1.0`
+  When `publish.yml` tourne
+  Then le job échoue avant `cargo publish`
