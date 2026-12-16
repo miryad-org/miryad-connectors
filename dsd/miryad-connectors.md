@@ -30,6 +30,10 @@ Hors Domain :
 - **Face Rust** : l'API async typée d'un client.
 - **Face Rhai** : la projection synchrone des mêmes opérations dans un module Rhai.
 - **Handle** : un client configuré par l'hôte, désigné par un nom ; le script n'en voit ni l'URL ni le secret.
+- **Axe** : un des quatre domaines d'information personnelle — mail, contacts, agenda, tâches.
+- **Compte** : une source nommée d'un axe, avec son connecteur. Le **compte principal** est celui par défaut de l'axe.
+- **Façade** : l'API d'un axe, commune à tous ses comptes et indépendante de leur protocole.
+- **Connecteur** : la réalisation d'un protocole (JMAP, IMAP, CalDAV, CardDAV) derrière une façade.
 - **Lecture** (`read`) : opération sans état. **Sondage** (`poll`) : lecture des nouveautés à partir d'un curseur.
 - **Curseur** : valeur opaque et versionnée rendue par un sondage, persistée par l'appelant.
 
@@ -66,6 +70,28 @@ Hors Domain :
 - **FR-7 - MUST:** Chaque client livre un double sans réseau, sous les mêmes noms de fonctions que le réel.
     - **Source:** ISSUE vynil-org/vynil-core#60
 
+## Unified Access Requirements
+
+Ils s'appliquent aux quatre axes (`miryad-connectors/mail`, `/contacts`, `/calendar`, `/tasks`).
+
+- **FR-8 - MUST:** Pour chaque axe, l'hôte fournit la liste des comptes de l'utilisateur, quel que soit leur protocole,
+  et désigne le compte principal de l'axe.
+    - **Source:** user instruction, 2026-12-16
+- **FR-9 - MUST:** Une lecture, une recherche ou un sondage sans compte désigné interroge tous les comptes de l'axe. Le
+  compte principal sert aux opérations qui visent un seul endroit.
+    - **Source:** user instruction, 2026-12-16
+- **FR-10 - MUST:** Chaque résultat et chaque identifiant porte son compte. Aucun dédoublonnage entre comptes.
+    - **Source:** proposition acceptée le 2026-12-16
+- **FR-11 - MUST:** L'échec d'un compte ne fait pas échouer l'opération : les résultats des autres sont rendus, avec une
+  erreur typée par compte en échec, jamais omise.
+    - **Source:** proposition acceptée le 2026-12-16 ; miryad-connectors#NFR-4
+- **FR-12 - MUST NOT:** Un critère qu'un connecteur ne sait pas appliquer n'est jamais ignoré en silence : il est refusé
+  pour ce compte.
+    - **Source:** proposition acceptée le 2026-12-16
+- **FR-13 - MUST:** Le curseur d'un sondage multi-comptes porte un curseur par compte ; l'ajout ou le retrait d'un compte
+  ne l'invalide pas.
+    - **Source:** proposition acceptée le 2026-12-16 ; miryad-connectors#FR-5
+
 ## Quality, Security and Constraints
 
 - **NFR-1 - MUST:** La feature d'un client seule ne tire pas `rhai` dans le graphe de dépendances.
@@ -97,14 +123,10 @@ Hors Domain :
     - **Decision:** Pas de workspace multi-crates tant qu'aucun besoin ne l'impose.
     - **Source:** proposition du 2026-12-16, à ratifier à la relecture
 - **DEC-3 - Le neuf avant les migrations**
-    - **Decision:** Lot de rodage `systemone`, puis `jmap`, puis les autres clients neufs ; la migration de `feeds`,
+    - **Decision:** Lot de rodage `systemone`, puis `mail`, puis les autres axes ; la migration de `feeds`,
       `prometheus` et `loki` vient ensuite.
     - **Consequences:** Les migrations profitent de vynil-org/vynil-core#78.
     - **Source:** user instruction, 2026-12-16
-- **DEC-4 - API Rhai alignée, pas de trait commun prématuré**
-    - **Decision:** JMAP, IMAP et DAV alignent leurs noms et leurs maps ; aucun trait public de type `MailSource` tant
-      que deux implémentations n'existent pas.
-    - **Source:** ISSUE vynil-org/vynil-core#60 (reco préliminaire)
 - **DEC-5 - Migration fidèle, retrait après bascule**
     - **Decision:** Specs, code et tests sont repris tels quels, les évolutions viennent après. Le code d'origine est gelé
       et n'est retiré qu'une fois ses consommateurs basculés.
@@ -117,14 +139,31 @@ Hors Domain :
       `MRD-SYSTEMONE-*`) ; un client neuf utilise `MRD-<DOMAINE>-NNN`.
     - **Source:** proposition du 2026-12-16, à ratifier à la relecture
 
+- **DEC-8 - Quatre axes distincts, un comportement commun**
+    - **Decision:** Chaque axe a sa feature, sa façade, ses comptes et son principal. Un même hébergement qui alimente
+      plusieurs axes reste une commodité de configuration, pas un objet du modèle.
+    - **Source:** user instruction, 2026-12-16
+- **DEC-9 - La façade est la seule API publique d'un axe**
+    - **Context:** Remplace `DEC-4` (API alignée sans trait commun), retirée.
+    - **Decision:** Connecteurs et trait de connecteur sont internes. La façade est construite dès le premier lot, avec le
+      seul connecteur JMAP.
+    - **Consequences:** Un modèle neutre taillé sur un seul protocole est le risque : les types sont confrontés à IMAP
+      (et aux libellés Gmail) avant la spec.
+    - **Source:** user instruction, 2026-12-16
+- **DEC-10 - Features d'axe et de connecteur**
+    - **Decision:** `mail`, `contacts`, `calendar`, `tasks` portent les façades ; `<axe>-<protocole>` (ex. `mail-jmap`)
+      ajoute un connecteur et implique son axe.
+    - **Source:** proposition du 2026-12-16, à ratifier à la relecture
+
 ## Solutions
 
 | Solution | Responsabilité | Ordre |
 |---|---|---|
 | `miryad-connectors/systemone` | Client de décision System One, migré de `miryad-core` | 1 |
-| `miryad-connectors/jmap` | Mail, puis contacts et agendas, par JMAP | 2 |
-| `miryad-connectors/dav` | CalDAV (événements, tâches) et CardDAV | après `jmap` mail |
-| `miryad-connectors/imap` | Mail par IMAP | à planifier |
+| `miryad-connectors/mail` | Façade mail ; connecteurs JMAP puis IMAP | 2 |
+| `miryad-connectors/calendar` | Façade agenda ; JMAP ou CalDAV | après `mail` |
+| `miryad-connectors/contacts` | Façade contacts ; JMAP ou CardDAV | après `mail` |
+| `miryad-connectors/tasks` | Façade tâches ; CalDAV | après `mail` |
 | `miryad-connectors/feeds` | Flux RSS/Atom, migré de `vynil-core` | migrations |
 | `miryad-connectors/observability` | Prometheus/Mimir et Loki, migrés de `vynil-core` | migrations |
 
@@ -137,5 +176,7 @@ Hors Domain :
 ## Open Issues
 
 - **Gmail :** les mails Gmail doivent passer par un connecteur spécialisé (user instruction, 2026-12-16). Sa forme est
-  `TBD` ; voir `miryad-connectors/imap`.
-- **Ordre après `jmap` mail :** contacts/agendas JMAP, DAV ou IMAP — `TBD`.
+  `TBD` ; voir `miryad-connectors/mail`.
+- **Ordre après `mail` :** agenda, contacts ou tâches — `TBD`.
+- **`chrono` :** `cargo deny` le signale non maintenu (`RUSTSEC-2026-0543`). `vynil-core` en dépend, ses types Rhai de
+  date compris ; les façades n'exposent pas de type `chrono`.
