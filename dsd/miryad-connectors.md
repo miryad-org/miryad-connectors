@@ -113,7 +113,7 @@ Hors Domain :
 - **DEC-6 - `diag` et `S3Store` restent dans `vynil-core`**
     - **Source:** proposition du 2026-12-16, à ratifier à la relecture
 - **DEC-7 - Codes d'erreur**
-    - **Decision:** Un type d'erreur propre à la crate. Un client migré garde ses codes (`FEED-*`, `QUERY-*`,
+    - **Decision:** Des types d'erreur propres à la crate, un par client. Un client migré garde ses codes (`FEED-*`, `QUERY-*`,
       `MRD-SYSTEMONE-*`) ; un client neuf utilise `MRD-<DOMAINE>-NNN`.
     - **Source:** proposition du 2026-12-16, à ratifier à la relecture
 

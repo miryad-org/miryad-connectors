@@ -30,5 +30,11 @@ jobs:
       - run: cargo clippy --no-default-features --all-targets -- -D warnings
       - run: cargo clippy --all-features --all-targets -- -D warnings
       - run: cargo hack --each-feature clippy -- -D warnings
+      - name: Un client seul ne tire pas rhai (NFR-1)
+        run: |
+          for feature in systemone; do
+            out=$(cargo tree --no-default-features --features "$feature" -e normal -i rhai 2>/dev/null || true)
+            if [ -n "$out" ]; then echo "$feature tire rhai : $out" >&2; exit 1; fi
+          done
       - run: cargo fmt --check
       - run: npx --yes specdd lint

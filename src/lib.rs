@@ -1,6 +1,6 @@
 //! Standard protocol clients for the miryad ecosystem.
 //!
-//! No client is shipped yet: each one arrives with its own feature, off by default.
+//! Each client has its own feature, off by default: `systemone`.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(
@@ -15,3 +15,8 @@
         clippy::panic_in_result_fn
     )
 )]
+
+/// Client of the System One decision API (`POST /v1/systemone`).
+#[cfg(feature = "systemone")]
+#[cfg_attr(docsrs, doc(cfg(feature = "systemone")))]
+pub mod systemone;

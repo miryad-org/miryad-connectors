@@ -2,19 +2,18 @@ Spec: error — @SystemOneError, erreurs du client System One
 
 Purpose:
   Porter le type d'erreur du client `systemone` : quatre variantes, un code `MRD-SYSTEMONE-NNN` par
-    variante (contrat transverse `.specdd/bootstrap.project.md`), et la décision de retryabilité
-    unique que le step de workflow consulte (../workflow/systemone_step.sdd). Fichier neuf, conception.
+    variante (code gardé de `miryad-core`, DSD `miryad-connectors` `DEC-7`), et la décision de retryabilité
+    unique que l'appelant consulte. Porté depuis `miryad-core`.
 
 Owns:
   ./error.rs
 
 References:
   ./client.sdd — seul producteur de ces variantes
-  ../workflow/systemone_step.sdd — consomme `retryable()` pour construire un @StepError
-  ../workflow/error.sdd — précédent de forme (`thiserror`, préfixe de code dans le `Display`)
+  /dsd/miryad-connectors/systemone.md
 
 Must:
-  @SystemOneError — `pub enum`, `#[derive(Debug, thiserror::Error)]`, **exhaustif** (sans `#[non_exhaustive]`, amendement 2026-12-05, DSD `miryad-core` `DEC-5`) :
+  @SystemOneError — `pub enum`, `#[derive(Debug, thiserror::Error)]`, **exhaustif** (sans `#[non_exhaustive]`) :
     `Config(String)` → `MRD-SYSTEMONE-001` → Display `MRD-SYSTEMONE-001: invalid configuration: {0}`
     `Transport(reqwest::Error)` → `MRD-SYSTEMONE-002` → Display `MRD-SYSTEMONE-002: transport error: {0}`
     `Status { status: u16, body: String }` → `MRD-SYSTEMONE-003` → Display
@@ -38,14 +37,11 @@ Exposes:
   `SystemOneError` — enum `pub`, quatre variantes, `retryable`.
 
 Tasks:
-  [x] Tests d'abord depuis les `Scenario`, puis `./error.rs`.
-    Validé 2026-10-13 (validator) : trois tests nommés verts, clippy `systemone` sans écart, rustdoc sans lien cassé.
-    Non couvert par un `Scenario` : `Transport` retryable sur délai/connexion (règle du `Must`, vérifiée à la lecture).
-  [x] Purge `#[non_exhaustive]` (amendement 2026-12-05, DSD `miryad-core` `DEC-5`, case P de /miryad-core.sdd) : retirer l'attribut de `SystemOneError` dans ./error.rs ; retirer, dans la crate et dans `tests/`, les bras `_` que ce retrait rend inutiles (`unreachable_patterns`) ; aucun `Scenario` neuf, aucun code `MRD-*` neuf, comportement inchangé. Rupture listée au CHANGELOG 0.5.0.
-    Validé 2026-12-05 (validator PASS : attribut retiré des dix-huit enums, grep ne rend que `MatrixMessage`/`HostCall`, trois bras `other @ …::Invalid(_)` et deux `_` de `tests/` retirés à comportement constant ; batterie complet/defaut/vanyline + clippy par feature verts, specdd lint 0/0).
+  [x] Port depuis `miryad-core` 558eb5e, comportement inchangé.
+    Validé 2026-12-16 (validator PASS : batterie verte, 15 tests, `rhai` absent du graphe).
 
 Done when:
-  Les `Scenario` ont chacun un test nommé vert sous `systemone` ; la spec est relue et approuvée avant ./error.rs.
+  Les `Scenario` ont chacun un test nommé vert sous `systemone`.
 
 Scenario: les codes et messages sont stables
   Given une variante de chaque sorte

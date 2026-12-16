@@ -16,7 +16,7 @@ Hors Solution : le step de workflow `systemone`, qui reste dans `miryad-core` et
 - **FR-1 - MUST:** La feature `systemone` expose le contrat de `miryad-core` (`src/systemone/client.sdd`,
   `error.sdd`, `mod.sdd`), codes `MRD-SYSTEMONE-001` à `-004` compris.
     - **Source:** miryad-connectors#DEC-5
-    - **Realized by:** SpecDD /src/systemone/client.sdd, /src/systemone/error.sdd, /src/systemone/mod.sdd (à créer)
+    - **Realized by:** SpecDD /src/systemone/client.sdd, /src/systemone/error.sdd, /src/systemone/mod.sdd
     - **Verified by:** `AC-1`
 - **FR-2 - MUST NOT:** La clé Bearer ne part jamais ailleurs que vers l'URL configurée : aucune redirection suivie.
     - **Source:** miryad-core `src/systemone/client.sdd`
