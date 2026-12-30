@@ -1016,6 +1016,7 @@ dependencies = [
  "httpmock",
  "reqwest",
  "rhai",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "sha2",

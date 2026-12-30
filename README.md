@@ -16,6 +16,18 @@ Disponible (non publié) :
   la racine de la crate), sinon `FeedError::Other` le nomme ; le double `feeds_mock`
   (`feeds_mock_module` / `feeds_mock_rhai_register`, fixtures avec `ETag` et `Last-Modified`) sert
   les mêmes noms de script sans réseau.
+- `prometheus` — connecteur de lecture d'une API compatible Prometheus (Prometheus, Mimir, Thanos,
+  VictoriaMetrics) ([src/prometheus.sdd](src/prometheus.sdd)), sur le noyau partagé `query_client` :
+  face Rust `PrometheusClient::query` / `query_range` et la forme normalisée `SeriesResult` ; face
+  Rhai (features `prometheus` + `rhai`) le module d'hôte `prometheus_module`, enregistré sous le nom
+  de son choix, et le double `prometheus_mock` (fixtures, sans réseau). Erreurs typées `QueryError`,
+  sans jeton ni URL. Toute requête réelle exige `set_client_name` au préalable (ré-exporté à la
+  racine de la crate), sinon `QueryError::Other` le nomme.
+- `loki` — connecteur de lecture de Loki ([src/loki.sdd](src/loki.sdd)), même noyau : face Rust
+  `LokiClient::query_range` et la forme normalisée `LogsResult` (flux de lignes `[t, texte]`, `t` en
+  ms UTC) ; face Rhai (features `loki` + `rhai`) le module d'hôte `loki_module` et le double
+  `loki_mock` — un même script tourne sous les deux. Toute requête réelle exige `set_client_name`
+  au préalable (ré-exporté à la racine de la crate), sinon `QueryError::Other` le nomme.
 
 La feuille de route est dans [dsd/miryad-connectors.md](dsd/miryad-connectors.md).
 

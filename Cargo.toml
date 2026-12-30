@@ -59,8 +59,35 @@ feeds = [
     "dep:tracing",
     "dep:url",
 ]
-# Face Rhai : active `vynil-core?/rhai` ; seule, n'ajoute aucun client (src/feeds.sdd).
-rhai = ["dep:rhai", "vynil-core?/rhai"]
+# Noyau de lecture PARTAGÉ de Prometheus et Loki (src/query_client.sdd), décision 2026-11-20
+# « Rust first » : ses types sont publics, ce n'est plus un noyau interne. `vynil-core` n'est
+# déclaré qu'avec ses seules features `http` et `rt` — jamais ses features `query_client`,
+# `prometheus`, `loki` (src/query_client.sdd).
+query_client = [
+    "dep:vynil-core",
+    "vynil-core/http",
+    "vynil-core/rt",
+    "dep:reqwest",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:thiserror",
+    "dep:tokio",
+    "tokio/rt-multi-thread",
+    "dep:url",
+    "dep:rustls-pki-types",
+]
+# Connecteur Prometheus (src/prometheus.sdd) : porté depuis vynil-core 0.11.0 — n'implique que
+# le noyau (`http` et `rt` via `query_client`, pas `rhai`) ; la face script (`prometheus_module`,
+# `prometheus_mock`) demande `prometheus` + `rhai`.
+prometheus = ["query_client"]
+# Connecteur Loki (src/loki.sdd) : porté depuis vynil-core 0.11.0 — n'implique que
+# le noyau (`http` et `rt` via `query_client`, pas `rhai`) ; la face script (`loki_module`,
+# `loki_mock`) demande `loki` + `rhai`.
+loki = ["query_client"]
+# Face Rhai : active `vynil-core?/rhai` et `dep:chrono` — `chrono::DateTimeHandler` vient de
+# `vynil-core` (sous `rhai`), le crate `chrono` porte `chrono::Utc` des faces script
+# (`src/feeds.sdd`, `src/prometheus.sdd`) ; seule, n'ajoute aucun client.
+rhai = ["dep:rhai", "vynil-core?/rhai", "dep:chrono"]
 # Métadonnées d'introspection Rhai : commentaires `///`, noms de paramètres et type de retour
 # portés par les inscriptions ; implique `rhai` (src/feeds.sdd).
 metadata = ["rhai", "rhai/metadata"]
@@ -80,6 +107,13 @@ chrono = { version = "0.4", optional = true }
 hex = { version = "0.4", optional = true }
 sha2 = { version = "0.11", optional = true }
 url = { version = "2", optional = true }
+# query_client (src/query_client.sdd) : `tokio` porte l'échéance `time::timeout`, le pont
+# `task::spawn_blocking` de `run_blocking` et — pour qu'un appel hors de tout runtime tienne son
+# propre runtime multi-thread (`Must` « Sans runtime tokio courant ») — `rt-multi-thread`.
+# `rustls-pki-types` valide le CA serveur à la construction du client (même pré-validation que
+# `vynil-core` `http`).
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "time"], optional = true }
+rustls-pki-types = { version = "1.15", optional = true }
 rhai = { version = "1.23.3", optional = true }
 
 [dev-dependencies]

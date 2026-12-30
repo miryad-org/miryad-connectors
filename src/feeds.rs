@@ -45,6 +45,11 @@ use tracing::warn;
 use vynil_core::chrono::DateTimeHandler;
 use vynil_core::http::RestClient;
 
+// Aides communes aux faces Rhai des clients (`src/script.sdd`) : `documented`, `RhaiRes`,
+// `rhai_err`, `rhai_err_str`. `Target` et `register_free_at` restent ici.
+#[cfg(feature = "rhai")]
+use crate::script::{RhaiRes, documented, rhai_err, rhai_err_str};
+
 /// Sole cursor version understood by [`FeedCursor::from_map`] (a cursor carrying any other `v`
 /// is refused in [`FeedError::Cursor`], never by a panic).
 const CURSOR_VERSION: i64 = 1;
@@ -125,33 +130,6 @@ impl From<vynil_core::Error> for FeedError {
     }
 }
 
-/// Result type used by the Rhai-exposed functions of this module.
-#[cfg(feature = "rhai")]
-type RhaiRes<T> = std::result::Result<T, Box<rhai::EvalAltResult>>;
-
-/// Convert a [`FeedError`] into a Rhai `EvalAltResult`, including its full `source()` chain
-/// (`vynil_core::error_chain`, `src/feeds.sdd` « Erreurs ») so the real cause of a
-/// connection-level failure isn't swallowed.
-#[cfg(feature = "rhai")]
-#[must_use = "returned conversion must be propagated"]
-// Le `Box` est imposé par le contrat d'enregistrement Rhai : une fonction faillible rend
-// `Result<_, Box<EvalAltResult>>` (`RhaiRes`, src/feeds.sdd) ; le passage par valeur est imposé
-// par le callback `map_err` des appels (src/feeds.sdd, « Erreurs »).
-#[allow(clippy::unnecessary_box_returns, clippy::needless_pass_by_value)]
-fn rhai_err(e: FeedError) -> Box<rhai::EvalAltResult> {
-    vynil_core::error_chain(&e).into()
-}
-
-/// Convert a string into a Rhai `EvalAltResult`.
-#[cfg(feature = "rhai")]
-#[must_use = "returned conversion must be propagated"]
-// Le `Box` est imposé par le contrat d'enregistrement Rhai : une fonction faillible rend
-// `Result<_, Box<EvalAltResult>>` (`RhaiRes`, src/feeds.sdd).
-#[allow(clippy::unnecessary_box_returns)]
-fn rhai_err_str(e: String) -> Box<rhai::EvalAltResult> {
-    e.into()
-}
-
 /// Double cible du motif d'enregistrement Rhai (motif privé de `vynil-core` `src/engine.rs`,
 /// refait localement au minimum — `src/feeds.sdd` « Must ») : une même liste d'enregistrements
 /// appliquée à un [`Engine`] (l'enregistreur) ou à un [`Module`] (le jumeau module).
@@ -162,26 +140,6 @@ pub(crate) enum Target<'a> {
     /// Le jumeau module : les fonctions s'enregistrent sous un nom court, appelables seulement
     /// qualifiées (`feeds::read`).
     Module(&'a mut Module),
-}
-
-/// Pose, sous la feature `metadata` seule, le commentaire `///` et les noms des paramètres d'un
-/// enregistrement : `rhai::FuncRegistration::with_comments` et
-/// `rhai::FuncRegistration::with_params_info` n'existent que sous cette feature de `rhai`.
-/// Sans la feature, rien n'est posé — l'enregistrement est identique, la documentation n'est
-/// qu'une métadonnée.
-#[cfg(feature = "rhai")]
-#[must_use]
-fn documented(reg: FuncRegistration, comments: &[&str], params: &[&str]) -> FuncRegistration {
-    #[cfg(feature = "metadata")]
-    {
-        reg.with_comments(comments.iter().copied())
-            .with_params_info(params.iter().copied())
-    }
-    #[cfg(not(feature = "metadata"))]
-    {
-        let _ = (comments, params);
-        reg
-    }
 }
 
 /// Une entrée LIBRE du motif, à deux noms : sur l'engine, elle s'enregistre sous `global_name`

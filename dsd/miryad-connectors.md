@@ -164,9 +164,9 @@ stocke rien ; elle donne de quoi tenir ce cache à jour.
     - **Source:** proposition du 2026-12-16, à ratifier à la relecture
 - **DEC-3 - Le neuf avant les migrations**
     - **Decision:** Lot de rodage `systemone`, puis les axes, `mail` en tête ; les migrations viennent ensuite. Exception :
-      `feeds` passe devant tant que `mail` est en pause ; `prometheus` et `loki` gardent leur rang.
+      `feeds`, puis `prometheus` et `loki`, passent devant tant que `mail` est en pause.
     - **Consequences:** `feeds` est le premier client à dépendre de `vynil-core` : il éprouve `DEC-1` et `CON-2`.
-    - **Source:** user instruction, 2026-12-16 ; `feeds` avancé le 2026-12-30
+    - **Source:** user instruction, 2026-12-16 ; migrations avancées le 2026-12-30
 - **DEC-5 - Migration fidèle, retrait après bascule**
     - **Decision:** Specs, code et tests sont repris tels quels, les évolutions viennent après. Le code d'origine est gelé
       et n'est retiré qu'une fois ses consommateurs basculés.

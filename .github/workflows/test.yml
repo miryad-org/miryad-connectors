@@ -28,13 +28,17 @@ jobs:
       - run: cargo test --all-features
       - run: cargo test --no-default-features --features feeds
       - run: cargo test --no-default-features --features feeds,rhai
+      - run: cargo test --no-default-features --features prometheus
+      - run: cargo test --no-default-features --features prometheus,rhai
+      - run: cargo test --no-default-features --features loki
+      - run: cargo test --no-default-features --features loki,rhai
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --no-default-features --all-targets -- -D warnings
       - run: cargo clippy --all-features --all-targets -- -D warnings
       - run: cargo hack --each-feature clippy -- -D warnings
       - name: Un client seul ne tire pas rhai (NFR-1)
         run: |
-          for feature in systemone feeds; do
+          for feature in systemone feeds query_client prometheus loki; do
             out=$(cargo tree --no-default-features --features "$feature" -e normal -i rhai 2>/dev/null || true)
             if [ -n "$out" ]; then echo "$feature tire rhai : $out" >&2; exit 1; fi
           done

@@ -1,0 +1,35 @@
+Spec: script — aides privées de la face Rhai
+
+Purpose:
+  Regrouper le peu que les faces Rhai des clients partagent et que `vynil-core` garde privé : pose des métadonnées
+    d'inscription (`documented`), résultat de script et conversion d'une erreur typée avec sa chaîne `source()`.
+
+Owns:
+  ./script.rs
+
+Can modify:
+  ./feeds.rs — remplacer ses copies locales, sans changer son comportement
+  /src/lib.rs — déclaration privée du module
+
+References:
+  ./feeds.sdd, ./prometheus.sdd, ./loki.sdd
+  `vynil-core` 0.11.0 — `src/engine.rs` (`documented`), `error_chain`
+
+Must:
+  Compiler sous `rhai` avec au moins un client, sans rien exporter de la crate.
+  Sous `metadata`, `documented` pose commentaires et noms de paramètres ; sans elle, l'inscription est identique.
+
+Must not:
+  Contenir une logique de client ni l'enregistrement d'une fonction propre à l'un d'eux.
+
+Tasks:
+  [x] Extraire de ./feeds.rs avant le portage des connecteurs ; les tests de `feeds` restent verts sans modification.
+    Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe).
+
+Done when:
+  La batterie de ../tooling.sdd passe.
+
+Scenario: feeds est inchangé
+  Given les tests de `feeds`
+  When les aides sont déplacées dans ./script.rs
+  Then ils passent sans modification

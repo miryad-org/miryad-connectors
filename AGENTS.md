@@ -46,6 +46,10 @@ cargo test --no-default-features
 cargo test --all-features
 cargo test --no-default-features --features feeds
 cargo test --no-default-features --features feeds,rhai
+cargo test --no-default-features --features prometheus
+cargo test --no-default-features --features prometheus,rhai
+cargo test --no-default-features --features loki
+cargo test --no-default-features --features loki,rhai
 cargo clippy --all-targets -- -D warnings
 cargo clippy --no-default-features --all-targets -- -D warnings
 cargo clippy --all-features --all-targets -- -D warnings

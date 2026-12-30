@@ -11,7 +11,7 @@ lectures bornées, doubles.
 
 ## Requirements
 
-- **FR-1 - MUST:** Features `prometheus` et `loki` indépendantes, noyau commun interne, mêmes modules Rhai, mêmes codes
+- **FR-1 - MUST:** Features `prometheus` et `loki` indépendantes, noyau commun `query_client` (types publics), mêmes modules Rhai, mêmes codes
   `QUERY-001` à `QUERY-009`.
     - **Source:** miryad-connectors#DEC-5
     - **Verified by:** `AC-1`
@@ -19,6 +19,7 @@ lectures bornées, doubles.
 ## Constraints
 
 - vynil-org/vynil-core#78, livrée en `vynil-core` 0.11.0, ne bloque plus la migration (`miryad-connectors#NFR-1`).
+- Réalisée par SpecDD /src/query_client.sdd, /src/prometheus.sdd, /src/loki.sdd.
 
 ## Compatibility and Migration
 
@@ -28,3 +29,9 @@ et usage de `QueryClient`). Les chemins `vynil_core::query_client::*` changent :
 ## Acceptance Criteria
 
 - **AC-1:** Les scénarios portés passent, et les scripts existants s'exécutent sans modification.
+
+## Open Issues
+
+- **Panique amont hors runtime :** corrigée ici ; toujours présente dans `vynil-core`. Suivi : https://github.com/vynil-org/vynil-core/issues/94.
+- **Logs amont :** l'URL, query et identifiants compris, sort en `debug` depuis `vynil-core`
+  (https://github.com/vynil-org/vynil-core/issues/93).
