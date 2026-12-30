@@ -18,7 +18,7 @@ lectures bornées, doubles.
 
 ## Constraints
 
-- La migration attend vynil-org/vynil-core#78 (`miryad-connectors#NFR-1`).
+- vynil-org/vynil-core#78, livrée en `vynil-core` 0.11.0, ne bloque plus la migration (`miryad-connectors#NFR-1`).
 
 ## Compatibility and Migration
 

@@ -1,0 +1,244 @@
+Spec: feeds — lecture de flux RSS/Atom
+
+Purpose:
+  Contrat groupé de ./feeds.rs et ./feeds_mock.rs : lecture de flux RSS/Atom, porté depuis `vynil-core` 0.11.0
+    (`src/feeds.sdd`, `feeds.rs`, `feeds_mock.rs`), DSD `miryad-connectors/feeds`.
+  Le client ne connaît rien du modèle de données de l'appelant (stockage, planification, embedding : applicatifs).
+  Niveau 1 `feed_read` : sans état, flux téléchargé en entier à chaque appel. Niveau 2 `feed_poll` : avec un curseur
+    opaque et versionné que l'appelant persiste tel quel, fetch conditionnel (ETag, Last-Modified) et détection des
+    entrées nouvelles par guid. Face Rust async : @FeedClient ; les fonctions synchrones et la face Rhai en sont des
+    projections sur le même noyau.
+
+Owns:
+  ./feeds.rs
+  ./feeds_mock.rs
+  ../tests/feeds_client_name.rs
+
+Can modify:
+  /Cargo.toml, /Cargo.lock — features `feeds`, `rhai`, `metadata` et leurs dépendances
+  /src/lib.rs — la déclaration des deux modules et le ré-export de `set_client_name`
+
+References:
+  ./lib.sdd
+  ../tooling.sdd
+  ../dsd/miryad-connectors/feeds.md
+  `vynil-core` 0.11.0 — `http::RestClient` (seule voie réseau), `rt::block_on` (pont async → sync, honore le jeton
+    d'annulation), `error_chain`, `chrono::DateTimeHandler` (sous `rhai`)
+
+Must:
+  Portage fidèle : noms publics, sémantiques, curseur, codes et messages d'erreur sont ceux de l'origine. Seuls changent
+    les chemins (`miryad_connectors::feeds`, `::feeds_mock`), le type d'erreur, l'enregistrement Rhai (les aides
+    `Target` / `register_free_at` de `vynil-core` sont privées : les refaire localement) et le point « sans URL dans les
+    erreurs » ci-dessous. Les tests d'origine sont repris avec le code.
+
+  Features et graphe :
+    N'exister que sous `feeds`, hors `default`, posé dans /src/lib.rs avec `cfg_attr(docsrs, doc(cfg(..)))`.
+    Déclarer `vynil-core = "0.11"`, `default-features = false`, avec pour seules features `http` et `rt` (jamais sa
+      feature `feeds`), optionnelle.
+    Sous `feeds` seule, le noyau Rust compile, se teste et `rhai` est absent du graphe.
+    N'existent que sous `feeds` + `rhai` : `feeds_rhai_register`, `feeds_module`, `to_rhai_map`, `FeedCursor::from_map`
+      et tout ./feeds_mock.rs. La feature `rhai` de la crate active `vynil-core?/rhai` et, seule, n'ajoute aucun client.
+    La feature `metadata` implique `rhai` et pose commentaires `///`, noms de paramètres et type de retour.
+    Ne tirer `feed-rs` (`3.1` au moins) que sous `feeds`.
+
+  Normalisation :
+    Toute entrée, quel que soit le format lu par `feed-rs`, devient @FeedEntry
+      `{ guid, url, title, published, updated, content, source }`. `source` est l'URL demandée. Les dates sont des `i64`
+      en millisecondes UTC, `None` (`()` en script) quand absentes, jamais inventées.
+    `url` : premier lien sans `rel` ou `rel="alternate"`, à défaut le premier lien, à défaut vide. `content` : contenu,
+      à défaut résumé, à défaut vide.
+    Sans guid : `sha256:` + hexadécimal minuscule de SHA-256(`url`, `\n`, `title`). Sans guid, `url` ni `title` : entrée
+      écartée avec un `tracing::warn`.
+    Guid répété dans un flux : la première entrée gagne.
+
+  Lecture et sondage :
+    `feed_read(url, since)` : `since` est absent, un `i64` en ms UTC ou (en script) un `DateTimeHandler`. Le filtre
+      compare `published`, à défaut `updated`, strictement supérieur à `since` ; une entrée sans date est gardée. Pas de
+      requête conditionnelle.
+    `feed_poll(url, cursor)` : requête conditionnelle (`If-None-Match`, `If-Modified-Since`). Un `304` rend
+      `not_modified`, aucune entrée et le curseur inchangé. Une entrée est nouvelle si son guid n'est pas dans `seen`,
+      quelle que soit sa date. `seen` est élagué aux guid du flux courant.
+    Curseur `{ v: 1, etag, last_modified, seen, since }`, opaque pour l'appelant : optimisation de transport, pas une
+      garantie. Perdu, il coûte un téléchargement complet, jamais une erreur.
+    Curseur de version différente de 1, ou champ de mauvais type : @FeedError::Cursor.
+    @FeedClient : `read` et `poll` async, sans `rt::block_on`, annulables par abandon du futur. `with_rest_client` :
+      le modèle fournit en-têtes, CA et mTLS, son URL de base est ignorée. `Debug` sans en-tête (`<redacted>`).
+    Les fonctions synchrones pontent une seule fois, par un futur unique (envoi, statut et corps).
+
+  Erreurs (`FeedError`, `Debug` + `thiserror::Error`, jamais de panique) :
+    `Invalid(String)` → `FEED-001 invalid feed: {0}` : corps qui n'est pas un flux, URL illisible ou sans hôte
+    `Cursor(String)` → `FEED-002 invalid feed cursor: {0}`
+    `Transport(reqwest::Error)` → `Reqwest error: {0}` : délai, injoignable, TLS, corps interrompu
+    `Status { status: u16, message: String }` → `Get query failed: {status}` : statut non 2xx hors `304`
+    `Cancelled` → `CANCEL-001 operation cancelled` : annulation par le jeton de `vynil-core` pendant un appel synchrone
+    `Other(String)` → `Error: {0}` : fixture absente du double, pont tokio refusé, autre erreur de `vynil-core`
+    En script, l'erreur arrive avec sa chaîne `source()` complète (`vynil_core::error_chain`).
+
+  Sans URL dans les erreurs : retirer l'URL de toute `reqwest::Error` (`without_url`) avant de la porter — une URL de
+    flux privé peut garder un jeton dans sa query (DSD `miryad-connectors` `NFR-3`). Écart voulu avec l'origine.
+
+  Identité de l'hôte : `vynil-core` panique si une requête part avant `set_client_name`. Toute requête réelle vérifie
+    d'abord `vynil_core::client_name_is_set()` et rend sinon @FeedError::Other, dont le message nomme
+    `set_client_name`. La crate ré-exporte `vynil_core::set_client_name` à sa racine, sous `feeds`, et ne pose jamais de
+    nom elle-même. Le double n'est pas concerné. Écart voulu avec l'origine.
+
+  Double :
+    `feeds_mock_module(fixtures)` et `feeds_mock_rhai_register(engine, fixtures)` servent les mêmes noms que le réel,
+      simulent ETag et Last-Modified, sans réseau ni tokio. @FeedFixture : `url`, `body`, `etag`, `last_modified`.
+    Réel et double partagent la logique après fetch ; seul le fetch diffère.
+
+Must not:
+  Contacter autre chose que l'URL demandée, ni découvrir un flux depuis une page HTML.
+  Stocker quoi que ce soit : cache, fichier, état de module.
+  Câbler la face Rhai d'office : l'hôte l'enregistre.
+  Laisser un en-tête d'authentification, des identifiants d'URL ou une query dans un message d'erreur ou un log émis par
+    ce fichier.
+  Ajouter une garde réseau : évolution distincte, après le portage.
+
+Exposes:
+  `FeedEntry`, `FeedCursor`, `FeedPollResult`, `PollStatus`, `FeedError`, `FeedClient`, `feed_read`, `feed_poll`
+  `miryad_connectors::set_client_name` (ré-export)
+  Sous `rhai` : `feeds_rhai_register` (`feed_read`, `feed_poll`), `feeds_module` (`read`, `poll`, appelables seulement
+    qualifiés), `feeds_mock::{feeds_mock_module, feeds_mock_rhai_register, FeedFixture}`
+
+Accepts:
+  Script : `feed_read(url: string, since: () | i64 | DateTimeHandler)`, `feed_poll(url: string, cursor: () | map)`
+
+Returns:
+  Script : `feed_read` → `array` de maps ; `feed_poll` → `map { entries, cursor, status }`, `status` valant `"new"` ou
+    `"not_modified"`
+
+Tasks:
+  [x] Porter depuis `vynil-core`, tag `v0.11.0`, dans cet ordre :
+    1. copier `src/feeds.rs` et `src/feeds_mock.rs` à l'identique, tests compris (copie par `git show`, jamais
+      retapée) ;
+    2. adapter le strict nécessaire pour compiler ici : chemins, `FeedError`, enregistrement Rhai, déclarations dans
+      /src/lib.rs, features et dépendances dans /Cargo.toml, jusqu'aux tests repris verts ;
+    3. écrire le test « le jeton de la query ne fuit pas », le voir échouer, puis retirer l'URL des erreurs ;
+    4. mettre au niveau du harnais (`clippy` pedantic et famille stricte) sans changer le comportement.
+    Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe sous `feeds`).
+  [x] Jumelle de ../tooling.sdd : portes `cargo test --no-default-features --features feeds` et
+    `--features feeds,rhai`.
+  [x] Jumelle de /README.md : documenter `feeds`, ses fonctions de script et son double.
+
+Done when:
+  Chaque `Scenario` est un test vert et la batterie de ../tooling.sdd passe.
+
+Scenario: Atom et RSS 2.0 donnent les mêmes entrées
+  Given un flux Atom et un flux RSS 2.0 décrivant les mêmes deux entrées
+  When `feed_read(url, None)` lit chacun
+  Then les deux listes portent les mêmes `guid`, `url`, `title`, `published`, `content`
+
+Scenario: premier passage puis passage sans changement
+  Given un serveur servant un flux avec `ETag: "a"`
+  When `feed_poll` est appelé avec un curseur vide, puis avec le curseur rendu
+  Then le premier rend `New` et toutes les entrées ; le second rend `NotModified`, aucune entrée et un curseur égal
+
+Scenario: nouvelle entrée et republication à date ancienne
+  Given un curseur dont `seen` contient `g1` et `g2`, et un flux portant `g1`, `g2` et `g3`, `g3` plus ancienne
+  When `feed_poll` est rejoué
+  Then seule `g3` est rendue
+
+Scenario: entrée sans date ou sans guid
+  Given une entrée sans `published` ni `updated`
+  When `feed_read(url, Some(since))` est appelé
+  Then l'entrée est gardée, dates absentes
+  Given une entrée sans guid avec `url` et `title`
+  Then son guid est le `sha256:` contracté, identique d'un passage à l'autre
+  Given une entrée sans guid, `url` ni `title`
+  Then elle est écartée et un avertissement est émis
+
+Scenario: fuseau non UTC et fraction de seconde
+  Given une entrée `published` `2020-01-01T02:00:00.123+02:00` et `updated` `2020-01-01T00:30:00.456+01:00`
+  When le flux est lu
+  Then `published` vaut 2020-01-01T00:00:00.123Z et `updated` 2019-12-31T23:30:00.456Z, en millisecondes
+
+Scenario: curseur de version inconnue
+  Given un curseur `#{ v: 2 }`
+  When un script appelle `feed_poll(url, cursor)`
+  Then l'appel échoue en `FEED-002`, et un `try` de script le rattrape
+
+Scenario: seen est élagué et un flux vide ne fait pas erreur
+  Given un curseur dont `seen` contient `g1`, `g2`, `g3` et un flux qui ne contient plus que `g1`
+  When `feed_poll` est rejoué
+  Then `seen == ["g1"]` ; un flux vide rend aucune entrée et `seen` vide
+
+Scenario: perdre le curseur ne perd rien
+  Given un flux déjà sondé
+  When il est relu avec un curseur vide
+  Then toutes les entrées sont rendues, sans erreur
+
+Scenario: doublon de guid
+  Given un flux portant deux fois `g1`
+  Then une seule entrée `g1` est rendue, la première
+
+Scenario: flux invalide, injoignable, statut d'erreur
+  Given un serveur répondant `200` et `not xml`
+  Then `feed_read` échoue en `Invalid`
+  Given un serveur qui ferme la connexion sans réponse
+  Then l'échec est `Transport`
+  Given un serveur répondant `500`
+  Then l'échec est `Status` de statut `500`
+
+Scenario: le jeton de la query ne fuit pas
+  Given l'URL `http://127.0.0.1:<port fermé>/feed?token=s3cr3t`
+  When `feed_read`, `FeedClient::read` et la face script échouent
+  Then ni le `Display` ni le `Debug` de l'erreur, ni le message de script, ne contient `s3cr3t`
+
+Scenario: FeedClient lit sans bloquer le runtime
+  Given un serveur de flux et un runtime tokio `current_thread`
+  When `FeedClient::new().read(url, None).await` est attendu
+  Then les entrées sont rendues sans erreur
+
+Scenario: FeedClient::poll équivaut à feed_poll
+  Given un serveur servant un flux avec `ETag: "a"`
+  When deux `poll` successifs sont attendus, puis les mêmes appels faits par `feed_poll`
+  Then les deux voies rendent `New` puis `NotModified` avec les mêmes valeurs
+
+Scenario: le modèle de client porte l'authentification sans la divulguer
+  Given un `RestClient` portant `add_header_bearer("s3cr3t")` passé à `with_rest_client`
+  When `read` interroge un serveur qui consigne les en-têtes
+  Then la requête porte `Authorization: Bearer s3cr3t`
+  And ni le `Debug` du client ni aucune erreur ne contient `s3cr3t`
+
+Scenario: identité non configurée
+  Given un processus où `set_client_name` n'a jamais été appelé
+  When `feed_read`, `feed_poll` et `FeedClient::read` visent un serveur local
+  Then chacun échoue en `Other` nommant `set_client_name`, sans panique et sans requête reçue
+  And après `miryad_connectors::set_client_name`, `feed_read` rend les entrées
+
+Scenario: appels synchrones hors runtime et sur current_thread
+  Given aucun runtime tokio
+  Then `feed_read` et `feed_poll` rendent les entrées
+  Given un runtime `current_thread`
+  Then ils échouent avec l'erreur `requires a multi-thread tokio runtime`, sans panique
+
+Scenario: une annulation reste typée
+  Given un `vynil_core::cancel::CancelToken` déjà annulé
+  When `feed_read` est appelé dans `vynil_core::cancel::scope`
+  Then l'échec est `Cancelled`, au message `CANCEL-001 operation cancelled`
+
+Scenario: un curseur de vynil-core est accepté
+  Given la map de curseur `{ v: 1, etag, last_modified, seen, since }` produite par `vynil-core` 0.11.0
+  When un script la passe à `feed_poll`
+  Then elle est acceptée et un nouveau sondage rend `not_modified` face au même `ETag`
+
+Scenario: module et enregistreur global sont équivalents
+  Given un engine avec `feeds_rhai_register` et un autre avec `feeds_module()` sous le nom `feeds`
+  Then `feed_read` / `feed_poll` et `feeds::read` / `feeds::poll` rendent le même résultat
+
+Scenario: le double simule ETag et Last-Modified
+  Given une fixture avec `etag`, et une autre avec `last_modified` seul
+  When un script sonde deux fois par `feeds_mock_module`
+  Then le second passage rend `not_modified`, sans réseau ; une URL sans fixture échoue en la nommant sans identifiants ni query
+  (`http://u:p@h/f?token=s3cr3t` → ni `u:p` ni `s3cr3t`, en Rust comme en script)
+
+Scenario: fonctions documentées sous metadata
+  Given la feature `metadata`
+  When les fonctions de `feeds` sont introspectées
+  Then chacune porte son commentaire, ses noms de paramètres et son type de retour
+
+Scenario: noyau sans rhai
+  Given la crate compilée avec la seule feature `feeds`
+  When `cargo tree --no-default-features --features feeds -e normal -i rhai` est lancé
+  Then la sortie standard est vide

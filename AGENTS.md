@@ -44,6 +44,8 @@ La liste contractuelle est dans `tooling.sdd`.
 cargo test
 cargo test --no-default-features
 cargo test --all-features
+cargo test --no-default-features --features feeds
+cargo test --no-default-features --features feeds,rhai
 cargo clippy --all-targets -- -D warnings
 cargo clippy --no-default-features --all-targets -- -D warnings
 cargo clippy --all-features --all-targets -- -D warnings

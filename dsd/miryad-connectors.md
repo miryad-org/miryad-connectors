@@ -163,10 +163,10 @@ stocke rien ; elle donne de quoi tenir ce cache à jour.
     - **Decision:** Pas de workspace multi-crates tant qu'aucun besoin ne l'impose.
     - **Source:** proposition du 2026-12-16, à ratifier à la relecture
 - **DEC-3 - Le neuf avant les migrations**
-    - **Decision:** Lot de rodage `systemone`, puis `mail`, puis les autres axes ; la migration de `feeds`,
-      `prometheus` et `loki` vient ensuite.
-    - **Consequences:** Les migrations profitent de vynil-org/vynil-core#78.
-    - **Source:** user instruction, 2026-12-16
+    - **Decision:** Lot de rodage `systemone`, puis les axes, `mail` en tête ; les migrations viennent ensuite. Exception :
+      `feeds` passe devant tant que `mail` est en pause ; `prometheus` et `loki` gardent leur rang.
+    - **Consequences:** `feeds` est le premier client à dépendre de `vynil-core` : il éprouve `DEC-1` et `CON-2`.
+    - **Source:** user instruction, 2026-12-16 ; `feeds` avancé le 2026-12-30
 - **DEC-5 - Migration fidèle, retrait après bascule**
     - **Decision:** Specs, code et tests sont repris tels quels, les évolutions viennent après. Le code d'origine est gelé
       et n'est retiré qu'une fois ses consommateurs basculés.
@@ -218,7 +218,7 @@ stocke rien ; elle donne de quoi tenir ce cache à jour.
 | `miryad-connectors/calendar` | Façade agenda ; JMAP ou CalDAV | après `mail` |
 | `miryad-connectors/contacts` | Façade contacts ; JMAP ou CardDAV | après `mail` |
 | `miryad-connectors/tasks` | Façade tâches ; CalDAV | après `mail` |
-| `miryad-connectors/feeds` | Flux RSS/Atom, migré de `vynil-core` | migrations |
+| `miryad-connectors/feeds` | Flux RSS/Atom, migré de `vynil-core` | en cours |
 | `miryad-connectors/observability` | Prometheus/Mimir et Loki, migrés de `vynil-core` | migrations |
 
 ## Acceptance Criteria

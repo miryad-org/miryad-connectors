@@ -21,6 +21,7 @@ Must:
   Batterie : `cargo test` et `cargo clippy --all-targets -- -D warnings` sur trois profils (défaut,
     `--no-default-features`, `--all-features`) ; `cargo hack --each-feature clippy -- -D warnings` ;
     `cargo fmt --check` ; `npx specdd lint`.
+  Portes désignées de `feeds` : `cargo test --no-default-features --features feeds` et `--features feeds,rhai`.
   Prouver, pour chaque client, que sa feature seule ne tire pas `rhai` : `cargo tree --no-default-features
     --features <client> -e normal -i rhai` rend une sortie standard vide (DSD `miryad-connectors` `NFR-1`).
 

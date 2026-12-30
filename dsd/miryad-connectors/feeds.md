@@ -19,7 +19,9 @@ une autre chose et reste où il est. L'app de flux de `mesylf` s'appuie sur ce m
 
 ## Constraints
 
-- La migration attend vynil-org/vynil-core#78 : `RestClient` implique `rhai` aujourd'hui (`miryad-connectors#NFR-1`).
+- Réalisation sur `vynil-core` 0.11.0 au moins, qui livre vynil-org/vynil-core#78 : `RestClient` sans `rhai`
+  (`miryad-connectors#NFR-1`).
+- Réalisée par SpecDD /src/feeds.sdd.
 
 ## Compatibility and Migration
 
@@ -37,3 +39,5 @@ Consommateur à basculer : `lymaille` (feature `feeds`, relayée par `miryad-cor
   (`src/feeds/fetch.sdd`). Recommandation : garde activée par défaut, configurable par l'hôte, juste après le portage.
 - **Convergence avec `miryad-core` :** son module `feeds` utilise `feed-rs` directement. Lui faire consommer l'analyse de
   cette Solution est `TBD`.
+- **Jeton dans les logs amont :** `vynil-core` journalise en `debug` l'URL de chaque requête, query comprise ; hors de
+  portée de cette crate (`miryad-connectors#NFR-3`). Suivi : https://github.com/vynil-org/vynil-core/issues/93.

@@ -40,6 +40,30 @@ multiple_crate_versions = { level = "allow", priority = 1 }
 default = []
 # Client System One (src/systemone/mod.sdd).
 systemone = ["dep:reqwest", "dep:serde", "dep:serde_json", "dep:thiserror", "dep:tracing"]
+# Lecteur de flux RSS/Atom (src/feeds.sdd) : le noyau Rust (`FeedClient`, `FeedEntry`,
+# `FeedCursor`, `feed_read`, `feed_poll`) tient sous `feeds` seul ; la face Rhai
+# (`feeds_rhai_register`, `feeds_module`, les conversions `to_rhai_map` / `from_map`) et le
+# double `feeds_mock` demandent `feeds` + `rhai`. `vynil-core` n'est déclaré qu'avec ses
+# seules features `http` et `rt` — jamais sa feature `feeds` (src/feeds.sdd).
+feeds = [
+    "dep:vynil-core",
+    "vynil-core/http",
+    "vynil-core/rt",
+    "dep:feed-rs",
+    "dep:chrono",
+    "dep:hex",
+    "dep:reqwest",
+    "dep:serde",
+    "dep:sha2",
+    "dep:thiserror",
+    "dep:tracing",
+    "dep:url",
+]
+# Face Rhai : active `vynil-core?/rhai` ; seule, n'ajoute aucun client (src/feeds.sdd).
+rhai = ["dep:rhai", "vynil-core?/rhai"]
+# Métadonnées d'introspection Rhai : commentaires `///`, noms de paramètres et type de retour
+# portés par les inscriptions ; implique `rhai` (src/feeds.sdd).
+metadata = ["rhai", "rhai/metadata"]
 
 [dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"], optional = true }
@@ -47,10 +71,28 @@ serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 thiserror = { version = "2", optional = true }
 tracing = { version = "0.1", optional = true }
+# feeds (src/feeds.sdd) : `vynil-core` fournit la seule voie réseau (`http::RestClient`) et le
+# pont async → sync (`rt::block_on`) ; `feed-rs` 3.1 lit les flux, `sha2`/`hex` dérivent les
+# guid sans guid, `url` parse l'URL du flux, `chrono` porte `DateTimeHandler` (face Rhai).
+vynil-core = { version = "0.11", default-features = false, optional = true }
+feed-rs = { version = "3.1", optional = true }
+chrono = { version = "0.4", optional = true }
+hex = { version = "0.4", optional = true }
+sha2 = { version = "0.11", optional = true }
+url = { version = "2", optional = true }
+rhai = { version = "1.23.3", optional = true }
 
 [dev-dependencies]
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }
+# Serveurs de mock des tests de src/feeds.rs (réseau local uniquement).
+httpmock = "0.9"
+# Round-trip serde du test `feed_entry_se_serialise_en_forme_normalisee` (src/feeds.rs).
+serde_json = "1"
+# Capture des faits `tracing` des tests (src/feeds.rs) : `Subscriber` confiné au fil via un
+# `Layer` de capture recopié localement — même déclaration que dans `vynil-core`, rien que
+# `registry`, pas `fmt` ni ses réglages gratuits.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }
 
 [package.metadata.docs.rs]
 all-features = true
