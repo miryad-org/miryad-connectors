@@ -1,0 +1,25 @@
+Spec: mod — agrégation de l'observabilité
+
+Purpose:
+  Regrouper sur disque le noyau `query_client` et les connecteurs `prometheus` et `loki`, sans changer leurs chemins
+    publics.
+
+Owns:
+  ./mod.rs
+
+References:
+  ./query_client.sdd, ./prometheus.sdd, ./loki.sdd — les enfants
+  /src/lib.sdd
+  /dsd/miryad-connectors/observability.md
+
+Must:
+  Déclarer chaque module sous la porte de sa feature, les doubles sous la feature de leur client et `rhai`.
+  Rester privé : /src/lib.rs ré-exporte chaque module à la racine (`miryad_connectors::prometheus`, etc.).
+
+Must not:
+  Contenir une logique de client.
+
+Scenario: les chemins publics sont inchangés
+  Given les tests d'intégration et les liens de documentation
+  When les fichiers sont rangés sous ./
+  Then ils compilent et passent sans modification

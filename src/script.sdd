@@ -8,11 +8,11 @@ Owns:
   ./script.rs
 
 Can modify:
-  ./feeds.rs — remplacer ses copies locales, sans changer son comportement
+  ./feeds/mod.rs — remplacer ses copies locales, sans changer son comportement
   /src/lib.rs — déclaration privée du module
 
 References:
-  ./feeds.sdd, ./prometheus.sdd, ./loki.sdd
+  ./feeds/mod.sdd, ./observability/prometheus.sdd, ./observability/loki.sdd
   `vynil-core` 0.11.0 — `src/engine.rs` (`documented`), `error_chain`
 
 Must:
@@ -23,7 +23,7 @@ Must not:
   Contenir une logique de client ni l'enregistrement d'une fonction propre à l'un d'eux.
 
 Tasks:
-  [x] Extraire de ./feeds.rs avant le portage des connecteurs ; les tests de `feeds` restent verts sans modification.
+  [x] Extraire de ./feeds/mod.rs avant le portage des connecteurs ; les tests de `feeds` restent verts sans modification.
     Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe).
 
 Done when:

@@ -138,7 +138,7 @@ impl Default for QueryClientConfig {
 }
 
 /// `base_url` rendue dans un `Debug` : schéma + autorité + chemin, sans userinfo, query ni
-/// fragment (`src/query_client.sdd`, `Must` « Debug de `QueryClientConfig` » — une URL à
+/// fragment (`src/observability/query_client.sdd`, `Must` « Debug de `QueryClientConfig` » — une URL à
 /// identifiants n'est jamais recopiée, et le fragment peut porter un jeton comme la query).
 /// Une URL illisible n'est pas recopiée non plus (Scenario « `base_url` à identifiants jamais
 /// affichée ») : parse impossible, pas d'hôte, ou schéma autre que http(s) — `admin:s3cr3t@…`
@@ -163,7 +163,7 @@ fn redacted_base_url(raw: &str) -> String {
 
 // Auth values are redacted; the tenant is not authentication material but a routing label. The
 // base_url is shown without userinfo nor query — a credential-bearing URL never appears in a
-// Debug (`src/query_client.sdd`, `Must` « Debug de QueryClientConfig », Scenario « base_url à
+// Debug (`src/observability/query_client.sdd`, `Must` « Debug de QueryClientConfig », Scenario « base_url à
 // identifiants jamais affichée »).
 impl fmt::Debug for QueryClientConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -193,7 +193,7 @@ pub struct QueryOutcome<T> {
 }
 
 /// Typed failure of a protocol read client — the sole error type of the kernel and of the two
-/// connectors (`src/query_client.sdd`, « Erreurs »), never wrapped in a crate-level error.
+/// connectors (`src/observability/query_client.sdd`, « Erreurs »), never wrapped in a crate-level error.
 ///
 /// Discriminable by matching on the variant, never by comparing strings. Each [`std::fmt::Display`]
 /// carries a stable code `QUERY-001` … `QUERY-009` (in the order below), a searchable identifier
@@ -254,11 +254,11 @@ pub enum QueryError {
     BadResponse(String),
     /// The `vynil-core` cancellation token of the calling thread was cancelled during a
     /// synchronous read: `rt::block_on` refused the operation (before or during), the read is
-    /// abandoned, never half-done (`src/query_client.sdd`, Scenario « une annulation reste typée »).
+    /// abandoned, never half-done (`src/observability/query_client.sdd`, Scenario « une annulation reste typée »).
     /// Its `Display` carries the stable code `CANCEL-001`.
     #[error("CANCEL-001 operation cancelled")]
     Cancelled,
-    /// Catch-all (`src/query_client.sdd`, « Erreurs ») : toute autre erreur de `vynil-core` —
+    /// Catch-all (`src/observability/query_client.sdd`, « Erreurs ») : toute autre erreur de `vynil-core` —
     /// dont le pont tokio refusé (`rt::block_on` sur un runtime `current_thread`), porté tel
     /// quel. Aucune `reqwest::Error` n'est exposée avec son URL : le repli la rend sans URL.
     #[error("Error: {0}")]
@@ -270,7 +270,7 @@ impl From<vynil_core::Error> for QueryError {
         match err {
             // Le pont `rt::block_on` et `RestClient::http_get_async` portent leurs échecs de
             // transport ici : l'URL est retirée (`without_url`) — une URL de client peut garder
-            // un jeton dans sa query (`src/query_client.sdd`, « Aucune reqwest::Error exposée »).
+            // un jeton dans sa query (`src/observability/query_client.sdd`, « Aucune reqwest::Error exposée »).
             vynil_core::Error::ReqwestError(e) => Self::Other(e.without_url().to_string()),
             // Le pont tokio refusé (`rt::block_on` sur un runtime `current_thread`) porte son
             // message en `Other` : le porter tel quel, sans double préfixe `Error:`.
@@ -409,7 +409,7 @@ impl QueryClient {
     /// remaining budget, so a silent server answers [`QueryError::Timeout`] at the deadline.
     ///
     /// Without a host identity (`vynil_core::client_name_is_set` false), no request goes out at
-    /// all: [`QueryError::Other`] names [`crate::set_client_name`] (`src/query_client.sdd`,
+    /// all: [`QueryError::Other`] names [`crate::set_client_name`] (`src/observability/query_client.sdd`,
     /// « Identité de l'hôte »).
     ///
     /// This is the generic hook the `prometheus` and `loki` connectors branch their shapes onto:
@@ -428,7 +428,7 @@ impl QueryClient {
         mut decode: impl FnMut(&serde_json::Value) -> Result<T, QueryError>,
     ) -> Result<QueryOutcome<T>, QueryError> {
         // Sans runtime tokio courant, en tenir un pour toute la durée de l'appel
-        // (`src/query_client.sdd`, `Must` « Sans runtime tokio courant ») : `vynil_core::rt::block_on`
+        // (`src/observability/query_client.sdd`, `Must` « Sans runtime tokio courant ») : `vynil_core::rt::block_on`
         // réutilise alors ce handle (multi-thread, un worker, `enable_all`) pour l'envoi ET chaque
         // morceau du corps, au lieu de bâtir un runtime `current_thread` temporaire par morceau —
         // dont le reactor est déjà tombé quand le corps est lu (« there is no reactor running »).
@@ -452,7 +452,7 @@ impl QueryClient {
         // l'appel — envoi et morceaux du corps — tourne sous `rt.enter()`, et le runtime n'est
         // éteint qu'une fois l'appel entièrement rendu.
         let _entered = owned_runtime.as_ref().map(|rt| rt.enter());
-        // Identité de l'hôte (`src/query_client.sdd`, « Identité de l'hôte ») : `vynil-core`
+        // Identité de l'hôte (`src/observability/query_client.sdd`, « Identité de l'hôte ») : `vynil-core`
         // panique si une requête part avant `set_client_name`. Toute requête réelle vérifie
         // d'abord le nom posé et rend sinon l'erreur typée nommant la fonction à appeler —
         // sans panique et sans requête reçue.
@@ -650,7 +650,7 @@ impl QueryClient {
 }
 
 /// Le `path` porté par [`QueryError::Timeout`] et [`QueryError::Unreachable`]
-/// (`src/query_client.sdd`, `Must` « Le `path` de `Timeout` et `Unreachable` ne porte ni query ni
+/// (`src/observability/query_client.sdd`, `Must` « Le `path` de `Timeout` et `Unreachable` ne porte ni query ni
 /// fragment (la requête `PromQL` ou `LogQL` n'y figure pas), et commence par `/`. Écart voulu avec
 /// l'origine ») : le chemin de requête privé de sa query et de son fragment — une requête (qui peut
 /// porter un jeton) ne figure jamais dans une erreur — toujours précédé d'un `/`. Calculé en ce

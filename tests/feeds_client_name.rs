@@ -1,4 +1,4 @@
-//! Crate d'intégration rattachée à `src/feeds.sdd` (`Owns`) : exerce le Scenario
+//! Crate d'intégration rattachée à `src/feeds/mod.sdd` (`Owns`) : exerce le Scenario
 //! « identité non configurée ». `vynil-core` panique si une requête part avant
 //! `set_client_name` ; toute requête réelle vérifie d'abord
 //! `vynil_core::client_name_is_set()` et rend sinon `FeedError::Other` nommant
@@ -43,7 +43,7 @@ use miryad_connectors::feeds::FeedError;
 use miryad_connectors::feeds::feed_poll;
 use miryad_connectors::feeds::feed_read;
 
-// Deux entrées guidées, même forme que les fixtures de `src/feeds.rs`.
+// Deux entrées guidées, même forme que les fixtures de `src/feeds/mod.rs`.
 const ATOM_TWO: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <title>Flux de test</title>
@@ -64,7 +64,7 @@ const ATOM_TWO: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 </feed>
 "#;
 
-// Scenario « identité non configurée » (`src/feeds.sdd`) : un seul test — l'identité est un
+// Scenario « identité non configurée » (`src/feeds/mod.sdd`) : un seul test — l'identité est un
 // état de processus, l'avant (nom jamais posé) puis l'après (`set_client_name` posé) doivent
 // s'enchaîner dans ce même processus, dans cet ordre.
 #[test]

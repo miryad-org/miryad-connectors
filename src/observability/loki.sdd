@@ -17,9 +17,9 @@ Owns:
 
 References:
   ./query_client.sdd — noyau partagé : config, plafonds, flux, erreurs, identité, redaction.
-  ./lib.sdd, ./script.sdd
-  ../tooling.sdd
-  ../dsd/miryad-connectors/observability.md
+  /src/lib.sdd, /src/script.sdd
+  /tooling.sdd
+  /dsd/miryad-connectors/observability.md
   `vynil-core` 0.11.0 — `chrono::DateTimeHandler` (sous `rhai`)
 
 Can modify:
@@ -65,7 +65,7 @@ Must not:
   Rendre un `t` en nanosecondes ni en chaîne : la conversion est ici.
 
 Depends on:
-  ./query_client.rs, ./script.rs
+  ./query_client.rs, /src/script.rs
   `vynil-core` — `chrono::DateTimeHandler`.
 
 Exposes:
@@ -158,7 +158,7 @@ Scenario: LokiClient plafonne la limite et refuse une entrée invalide
   Then l'erreur est `Error::Other` et aucune requête n'est partie
 
 Done when:
-  Chaque Scenario est un test vert, la batterie de ../tooling.sdd passe (porte `loki` et
+  Chaque Scenario est un test vert, la batterie de /tooling.sdd passe (porte `loki` et
     `--all-features`), et les tâches jumelles sont cochées dans le même commit.
 
 Scenario: noyau sans rhai (loki)

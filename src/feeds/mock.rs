@@ -1,5 +1,5 @@
 //! Fixture-driven test double of the `feeds` module (issue vynil-org/vynil-core#56,
-//! `feeds.sdd`).
+//! `mod.sdd`).
 //!
 //! [`crate::feeds_mock::feeds_mock_module`] serves the very script functions of
 //! [`crate::feeds::feeds_module`] — same names (`read`, `poll` twin of `feed_read` / `feed_poll`) —

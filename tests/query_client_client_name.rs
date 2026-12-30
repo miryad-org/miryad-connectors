@@ -1,4 +1,4 @@
-//! Crate d'intégration rattachée à `src/query_client.sdd` (`Owns`) : exerce le Scenario
+//! Crate d'intégration rattachée à `src/observability/query_client.sdd` (`Owns`) : exerce le Scenario
 //! « identité non configurée ». `vynil-core` panique si une requête part avant
 //! `set_client_name` ; toute requête réelle vérifie d'abord
 //! `vynil_core::client_name_is_set()` et rend sinon `QueryError::Other` nommant
@@ -41,7 +41,7 @@ use miryad_connectors::query_client::QueryClient;
 use miryad_connectors::query_client::QueryClientConfig;
 use miryad_connectors::query_client::QueryError;
 
-// Scenario « identité non configurée » (`src/query_client.sdd`) : un seul test — l'identité
+// Scenario « identité non configurée » (`src/observability/query_client.sdd`) : un seul test — l'identité
 // est un état de processus, l'avant (nom jamais posé) puis l'après (`set_client_name` posé)
 // doivent s'enchaîner dans ce même processus, dans cet ordre.
 #[test]
@@ -80,7 +80,7 @@ fn scenario_identite_non_configuree() {
 
     // ── Après : le ré-export `miryad_connectors::set_client_name` posé, `stream_query` rend
     // les résultats. Cet appel n'a pas besoin qu'un runtime soit posé sur le fil : hors de tout
-    // runtime tokio, le noyau en tient un pour toute la durée de l'appel (`src/query_client.sdd`,
+    // runtime tokio, le noyau en tient un pour toute la durée de l'appel (`src/observability/query_client.sdd`,
     // `Must` « Sans runtime tokio courant », Scenario « appel hors de tout runtime ») — c'est
     // précisément ce que ce binaire nu (aucun `#[tokio::test]`) vérifie ici.
     miryad_connectors::set_client_name(|| "miryad-connectors-tests".to_string());
@@ -102,7 +102,7 @@ fn scenario_identite_non_configuree() {
 /// Hook de forme du test : rend l'élément tel quel (le mappage de forme est celui des
 /// connecteurs `prometheus` / `loki`, pas ce que ce binaire exerce).
 // Justifié (`tooling.sdd` « #[allow] … avec une ligne de justification citant la spec ») : le
-// `Result` est imposé par le contrat de `stream_query` (`src/query_client.sdd`, `Exposes` — le
+// `Result` est imposé par le contrat de `stream_query` (`src/observability/query_client.sdd`, `Exposes` — le
 // hook de forme est faillible : `QueryError::NonFinite` ou toute erreur connecteur). Ce hook ne
 // peut échouer que sur une forme qu'il ne sert jamais : le `Result` reste, la panne non.
 #[allow(clippy::unnecessary_wraps)]

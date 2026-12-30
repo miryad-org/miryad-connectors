@@ -1,4 +1,4 @@
-//! RSS/Atom feed reading for Rhai (issue vynil-org/vynil-core#56, `feeds.sdd`).
+//! RSS/Atom feed reading for Rhai (issue vynil-org/vynil-core#56, `mod.sdd`).
 //!
 //! Two levels of API over one kernel — fetch through [`vynil_core::http::RestClient`], parse
 //! through `feed-rs`, normalize into [`crate::feeds::FeedEntry`]: [`crate::feeds::feed_read`] is
@@ -21,7 +21,7 @@
 //! `304`) is a [`FeedError::Status`].
 //!
 //! Nothing is auto-wired into `Script::new_bare` — the network is never auto-wired
-//! (`feeds.sdd`, `engine.sdd`); call `crate::feeds::feeds_rhai_register` or register
+//! (`mod.sdd`, `engine.sdd`); call `crate::feeds::feeds_rhai_register` or register
 //! `crate::feeds::feeds_module` (issue #78: the Rust core — [`crate::feeds::FeedClient`],
 //! [`crate::feeds::feed_read`], [`crate::feeds::feed_poll`] — stands under `feeds` alone, the
 //! Rhai face needs `feeds` AND `rhai`).
@@ -54,7 +54,7 @@ use crate::script::{RhaiRes, documented, rhai_err, rhai_err_str};
 /// is refused in [`FeedError::Cursor`], never by a panic).
 const CURSOR_VERSION: i64 = 1;
 
-/// Errors returned by the `feeds` module (`src/feeds.sdd`, section « Erreurs »). `Debug` +
+/// Errors returned by the `feeds` module (`src/feeds/mod.sdd`, section « Erreurs »). `Debug` +
 /// `thiserror::Error`, never a panic. The `Display` texts of [`FeedError::Invalid`] and
 /// [`FeedError::Cursor`] carry the stable searchable codes `FEED-001` / `FEED-002`, frozen in
 /// the format strings — part of the API contract, exposed with no constant.
@@ -71,7 +71,7 @@ pub enum FeedError {
 
     /// HTTP transport failure: timeout, unreachable host, TLS, interrupted body. The wrapped
     /// `reqwest::Error` never carries its URL: every conversion strips it (`without_url`), a
-    /// private feed URL keeping a token in its query (`feeds.sdd` « Sans URL dans les erreurs »,
+    /// private feed URL keeping a token in its query (`mod.sdd` « Sans URL dans les erreurs »,
     /// DSD `miryad-connectors` `NFR-3`).
     #[error("Reqwest error: {0}")]
     Transport(#[source] reqwest::Error),
@@ -88,7 +88,7 @@ pub enum FeedError {
 
     /// The `vynil-core` cancellation token of the calling thread was cancelled during a
     /// synchronous call: `rt::block_on` refused the fetch (before or during), the operation is
-    /// abandoned, never half-done (`src/feeds.sdd` « Erreurs »). Its `Display` carries the
+    /// abandoned, never half-done (`src/feeds/mod.sdd` « Erreurs »). Its `Display` carries the
     /// stable code `CANCEL-001`, like `FEED-001` / `FEED-002`.
     #[error("CANCEL-001 operation cancelled")]
     Cancelled,
@@ -103,7 +103,7 @@ pub enum FeedError {
 type Result<T> = std::result::Result<T, FeedError>;
 
 /// Conversion d'une `reqwest::Error` nue : l'URL est retirée (`without_url`) avant d'être
-/// portée — une URL de flux privé peut garder un jeton dans sa query (`feeds.sdd` « Sans URL
+/// portée — une URL de flux privé peut garder un jeton dans sa query (`mod.sdd` « Sans URL
 /// dans les erreurs », DSD `miryad-connectors` `NFR-3`). Remplace le `#[from]` de la variante
 /// [`FeedError::Transport`], qui portait l'URL telle quelle.
 impl From<reqwest::Error> for FeedError {
@@ -122,7 +122,7 @@ impl From<vynil_core::Error> for FeedError {
             // message en `Other` : le porter tel quel, sans double préfixe `Error:`.
             vynil_core::Error::Other(s) => Self::Other(s),
             // Annulation par le jeton de `vynil-core` (`rt::block_on` sous `cancel::scope`) :
-            // portée typée, jamais dans `Other` (`src/feeds.sdd`, Scenario « une annulation
+            // portée typée, jamais dans `Other` (`src/feeds/mod.sdd`, Scenario « une annulation
             // reste typée »).
             vynil_core::Error::Cancelled => Self::Cancelled,
             other => Self::Other(other.to_string()),
@@ -131,7 +131,7 @@ impl From<vynil_core::Error> for FeedError {
 }
 
 /// Double cible du motif d'enregistrement Rhai (motif privé de `vynil-core` `src/engine.rs`,
-/// refait localement au minimum — `src/feeds.sdd` « Must ») : une même liste d'enregistrements
+/// refait localement au minimum — `src/feeds/mod.sdd` « Must ») : une même liste d'enregistrements
 /// appliquée à un [`Engine`] (l'enregistreur) ou à un [`Module`] (le jumeau module).
 #[cfg(feature = "rhai")]
 pub(crate) enum Target<'a> {
@@ -184,7 +184,7 @@ fn register_free_at<
 }
 
 /// One normalized feed entry — the same seven fields and types for Atom and RSS 2.0 alike
-/// (`feeds.sdd`). `source` is the URL of the feed the entry came from; dates are milliseconds
+/// (`mod.sdd`). `source` is the URL of the feed the entry came from; dates are milliseconds
 /// since the UTC epoch, `None` when the source carried none.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FeedEntry {
@@ -233,7 +233,7 @@ impl FeedEntry {
 
 /// The opaque, versioned cursor of [`feed_poll`]: the caller persists it as-is and replays it,
 /// never interpreting it. Lost or reset to `()`, it costs a full re-download — never an error,
-/// never a loss (`feeds.sdd`).
+/// never a loss (`mod.sdd`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FeedCursor {
     /// Cursor format version, `1` for every cursor this build produces.
@@ -264,7 +264,7 @@ impl Default for FeedCursor {
 
 impl FeedCursor {
     /// Parses a cursor map. An unknown `v` and any field of the wrong type both raise
-    /// [`FeedError::Cursor`] — never a panic (`feeds.sdd`).
+    /// [`FeedError::Cursor`] — never a panic (`mod.sdd`).
     ///
     /// # Errors
     ///
@@ -400,7 +400,7 @@ enum Fetch {
 /// [`FeedError::Status`], transport failures kept as [`FeedError::Transport`], an unparseable
 /// URL as [`FeedError::Invalid`]. Credentials embedded in `url` are dropped (never logged).
 /// Without a host identity (`vynil_core::client_name_is_set` false), no request goes out at all:
-/// [`FeedError::Other`] names [`crate::set_client_name`] (`src/feeds.sdd`, « Identité de
+/// [`FeedError::Other`] names [`crate::set_client_name`] (`src/feeds/mod.sdd`, « Identité de
 /// l'hôte ») — the `feeds_mock` double never reaches this function.
 async fn fetch_live(
     template: Option<&RestClient>,
@@ -408,7 +408,7 @@ async fn fetch_live(
     cursor: &FeedCursor,
     conditional: bool,
 ) -> Result<Fetch> {
-    // Identité de l'hôte (`src/feeds.sdd`, « Identité de l'hôte ») : `vynil-core` panique si
+    // Identité de l'hôte (`src/feeds/mod.sdd`, « Identité de l'hôte ») : `vynil-core` panique si
     // une requête part avant `set_client_name`. Toute requête réelle vérifie d'abord le nom
     // posé et rend sinon l'erreur nommant la fonction à appeler ; le double n'est pas concerné.
     if !vynil_core::client_name_is_set() {
@@ -461,7 +461,7 @@ async fn fetch_live(
     }
     let etag = header_value(&response, "etag");
     let last_modified = header_value(&response, "last-modified");
-    // Le `From` nu retire l'URL de l'échec (`feeds.sdd` « Sans URL dans les erreurs »).
+    // Le `From` nu retire l'URL de l'échec (`mod.sdd` « Sans URL dans les erreurs »).
     let bytes = response.bytes().await.map_err(FeedError::from)?;
     Ok(Fetch::Body {
         bytes: bytes.to_vec(),
@@ -510,7 +510,7 @@ fn fetch_blocking(backend: &Backend, url: &str, cursor: &FeedCursor, conditional
 }
 
 /// `scheme://host[:port]` of `parsed`, userinfo deliberately dropped (a credential-bearing URL
-/// must never reach an error message or a log, `feeds.sdd` `Must not`).
+/// must never reach an error message or a log, `mod.sdd` `Must not`).
 fn base_without_credentials(parsed: &url::Url) -> Result<String> {
     let host = parsed
         .host_str()
@@ -524,7 +524,7 @@ fn base_without_credentials(parsed: &url::Url) -> Result<String> {
 }
 
 /// The URL as an error message may name it: userinfo and query stripped (a credential-bearing URL
-/// must never reach an error message, `feeds.sdd`), path kept. An unreadable URL is not copied.
+/// must never reach an error message, `mod.sdd`), path kept. An unreadable URL is not copied.
 #[cfg(feature = "rhai")]
 fn url_for_message(url: &str) -> String {
     match url::Url::parse(url) {
@@ -568,7 +568,7 @@ fn normalize(bytes: &[u8], source: &str) -> Result<Vec<FeedEntry>> {
             .map_or_else(String::new, |t| t.content.clone());
         let guid = if entry.id.is_empty() {
             if url.is_empty() && title.is_empty() {
-                // Never an entry with an empty guid, never a panic (`feeds.sdd`).
+                // Never an entry with an empty guid, never a panic (`mod.sdd`).
                 warn!("feeds: discarding a feed entry with no guid, url or title");
                 continue;
             }
@@ -822,7 +822,7 @@ pub(crate) fn feeds_fns(target: &mut Target<'_>, backend: &Backend) {
 
 /// Registers `feed_read` and `feed_poll` on a Rhai engine (global namespace). Additive and
 /// idempotent: callable alone on a fresh [`Engine`]. Never called by `Script::new_bare` — the
-/// network is never auto-wired (`feeds.sdd`).
+/// network is never auto-wired (`mod.sdd`).
 ///
 /// Module twin: [`feeds_module`] — same single `feeds_fns` list, same semantics.
 #[cfg(feature = "rhai")]
@@ -844,7 +844,7 @@ pub fn feeds_module() -> Module {
     module
 }
 
-/// Async-first client of the feeds kernel (`feeds.sdd`, `FeedClient`): the same fetch, parse,
+/// Async-first client of the feeds kernel (`mod.sdd`, `FeedClient`): the same fetch, parse,
 /// filter and cursor logic as [`feed_read`] / [`feed_poll`], awaited instead of bridged. Cheap to
 /// clone; it holds no state of its own (the cursor stays with the caller).
 #[derive(Clone)]
@@ -1794,10 +1794,10 @@ mod tests {
     }
 
     // ══════════════════════════════════════════════════════════════════════
-    // Scenarios « FeedClient » (feeds.sdd, lot E)
+    // Scenarios « FeedClient » (mod.sdd, lot E)
     // ══════════════════════════════════════════════════════════════════════
 
-    // Scenario « Verrou du défaut corrigé » (feeds.sdd, lot E) : hors runtime tokio, `feed_read` et
+    // Scenario « Verrou du défaut corrigé » (mod.sdd, lot E) : hors runtime tokio, `feed_read` et
     // `feed_poll` rendent leurs entrées sans panique (un seul `block_on` par appel, dans le chemin du
     // fetch). Un second `block_on` imbriqué casserait ce test en panique ou en erreur.
     #[test]
@@ -1847,7 +1847,7 @@ mod tests {
     // Scenario « une annulation reste typée »
     // ══════════════════════════════════════════════════════════════════════
 
-    // Scenario « une annulation reste typée » (`src/feeds.sdd`) : un `CancelToken` déjà annulé
+    // Scenario « une annulation reste typée » (`src/feeds/mod.sdd`) : un `CancelToken` déjà annulé
     // posé par `vynil_core::cancel::scope` — le pont `rt::block_on` refuse la requête sans la
     // poller et rend `vynil_core::Error::Cancelled`, que la conversion porte typée en
     // `FeedError::Cancelled`, jamais dans `Other`. La requête ne part pas (jeton annulé à
@@ -1996,7 +1996,7 @@ mod tests {
     // Scenario « le jeton de la query ne fuit pas »
     // ══════════════════════════════════════════════════════════════════════
 
-    // `feeds.sdd` « Sans URL dans les erreurs » (DSD `miryad-connectors` `NFR-3`) : une URL de
+    // `mod.sdd` « Sans URL dans les erreurs » (DSD `miryad-connectors` `NFR-3`) : une URL de
     // flux privé peut garder un jeton dans sa query. Port fermé : l'échec est un `Transport` —
     // la seule variante porteuse d'une `reqwest::Error`, donc d'une URL — et ni son `Display`
     // ni son `Debug` ne doivent montrer le jeton, sur les deux voies Rust.

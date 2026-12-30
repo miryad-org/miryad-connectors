@@ -3,7 +3,7 @@ Spec: query_client — noyau de lecture partagé de Prometheus et Loki
 Purpose:
   Noyau partagé des connecteurs de lecture ./prometheus.sdd et ./loki.sdd (issue
     vynil-org/vynil-core#57), deuxième famille de clients de protocole de la crate après
-    ./feeds.sdd : ils ne savent rien du domaine de l'appelant. Principe de conception, qui est
+    /src/feeds/mod.sdd : ils ne savent rien du domaine de l'appelant. Principe de conception, qui est
     la raison d'être de ce fichier : L'HÔTE CONFIGURE, LE SCRIPT INTERROGE. Le @crate::http::RestClient
     est construit par le script (URL, en-têtes) ; ici c'est inacceptable, les jetons ne devant
     jamais être visibles d'un script ni le tenant modifiable par lui. Le noyau fournit donc un client
@@ -15,15 +15,15 @@ Purpose:
 
 Owns:
   ./query_client.rs
-  ../tests/query_client_wall_clock.rs, ../tests/query_client_client_name.rs — verrou wall-clock du `Must` délai (binaire de test,
+  /tests/query_client_wall_clock.rs, /tests/query_client_client_name.rs — verrou wall-clock du `Must` délai (binaire de test,
     feature `query_client`, précédent d'attribution : `../tests/rt_block_on_public.rs`
     de ./rt.sdd)
 
 References:
   ./prometheus.sdd, ./loki.sdd — les deux consommateurs.
-  ./lib.sdd, ./script.sdd
-  ../tooling.sdd
-  ../dsd/miryad-connectors/observability.md
+  /src/lib.sdd, /src/script.sdd
+  /tooling.sdd
+  /dsd/miryad-connectors/observability.md
   `vynil-core` 0.11.0 — `http::RestClient` (seule voie réseau), `rt::block_on`, `error_chain`
 
 Can modify:
@@ -143,8 +143,8 @@ Tasks:
     2. adapter le strict nécessaire pour compiler, tests repris verts ;
     3. test d'abord : identité non configurée, `Debug` de `base_url`, annulation typée ;
     4. mettre au niveau du harnais clippy sans changer le comportement.
-  [x] Jumelle de ../tooling.sdd : portes `--features prometheus`, `prometheus,rhai`, `loki`, `loki,rhai` sous
-    `--no-default-features`, et ../.github/workflows/test.yml (dont la preuve sans `rhai`).
+  [x] Jumelle de /tooling.sdd : portes `--features prometheus`, `prometheus,rhai`, `loki`, `loki,rhai` sous
+    `--no-default-features`, et /.github/workflows/test.yml (dont la preuve sans `rhai`).
   [x] Jumelle de /README.md.
     Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe).
 
@@ -232,7 +232,7 @@ Scenario: la requête ne figure pas dans les erreurs
   Then `Unreachable` et `Timeout` portent le `path` `/api/v1/query`, et aucun message ne contient `s3cr3t`
 
 Done when:
-  Chaque Scenario est un test vert, la batterie de ../tooling.sdd passe, et les tâches jumelles de
+  Chaque Scenario est un test vert, la batterie de /tooling.sdd passe, et les tâches jumelles de
     ./prometheus.sdd et ./loki.sdd sont cochées dans le même commit.
 
 Scenario: noyau sans rhai (query_client)

@@ -21,7 +21,7 @@ une autre chose et reste où il est. L'app de flux de `mesylf` s'appuie sur ce m
 
 - Réalisation sur `vynil-core` 0.11.0 au moins, qui livre vynil-org/vynil-core#78 : `RestClient` sans `rhai`
   (`miryad-connectors#NFR-1`).
-- Réalisée par SpecDD /src/feeds.sdd.
+- Réalisée par SpecDD /src/feeds/mod.sdd.
 
 ## Compatibility and Migration
 

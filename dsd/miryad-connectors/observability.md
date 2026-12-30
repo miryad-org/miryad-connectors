@@ -19,7 +19,8 @@ lectures bornées, doubles.
 ## Constraints
 
 - vynil-org/vynil-core#78, livrée en `vynil-core` 0.11.0, ne bloque plus la migration (`miryad-connectors#NFR-1`).
-- Réalisée par SpecDD /src/query_client.sdd, /src/prometheus.sdd, /src/loki.sdd.
+- Réalisée par SpecDD /src/observability/query_client.sdd, /src/observability/prometheus.sdd,
+  /src/observability/loki.sdd.
 
 ## Compatibility and Migration
 

@@ -12,9 +12,9 @@
 //! arriver à +5 s (le résultat serait `Ok`), et une classification qui ne regarde que la source
 //! reqwest n'échouerait en `Timeout` qu'au timeout-client de 5 min de `vynil_core::http` — très
 //! au-delà de la tolérance. C'est le test manquant que cette face verrouille ; la face type
-//! d'erreur seule était déjà jouée par `silent_server_is_timeout` dans `./src/query_client.rs`.
+//! d'erreur seule était déjà jouée par `silent_server_is_timeout` dans `./src/observability/query_client.rs`.
 //!
-//! Porte : `feature = "query_client"` — la porte réelle des pairs (tout `./src/query_client.rs` est
+//! Porte : `feature = "query_client"` — la porte réelle des pairs (tout `./src/observability/query_client.rs` est
 //! gate par cette feature interne, activee par `prometheus` ou `loki`, qui impliquent `http` et `rt`
 //! mais PAS `rhai` — issue #78 ; la face script de ces features demande `rhai` en plus). Sous les
 //! portes `rt` et `rhai,rt` ce fichier se compile a vide, comme ses pairs de ./tests sous

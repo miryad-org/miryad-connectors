@@ -40,11 +40,11 @@ multiple_crate_versions = { level = "allow", priority = 1 }
 default = []
 # Client System One (src/systemone/mod.sdd).
 systemone = ["dep:reqwest", "dep:serde", "dep:serde_json", "dep:thiserror", "dep:tracing"]
-# Lecteur de flux RSS/Atom (src/feeds.sdd) : le noyau Rust (`FeedClient`, `FeedEntry`,
+# Lecteur de flux RSS/Atom (src/feeds/mod.sdd) : le noyau Rust (`FeedClient`, `FeedEntry`,
 # `FeedCursor`, `feed_read`, `feed_poll`) tient sous `feeds` seul ; la face Rhai
 # (`feeds_rhai_register`, `feeds_module`, les conversions `to_rhai_map` / `from_map`) et le
 # double `feeds_mock` demandent `feeds` + `rhai`. `vynil-core` n'est déclaré qu'avec ses
-# seules features `http` et `rt` — jamais sa feature `feeds` (src/feeds.sdd).
+# seules features `http` et `rt` — jamais sa feature `feeds` (src/feeds/mod.sdd).
 feeds = [
     "dep:vynil-core",
     "vynil-core/http",
@@ -59,10 +59,10 @@ feeds = [
     "dep:tracing",
     "dep:url",
 ]
-# Noyau de lecture PARTAGÉ de Prometheus et Loki (src/query_client.sdd), décision 2026-11-20
+# Noyau de lecture PARTAGÉ de Prometheus et Loki (src/observability/query_client.sdd), décision 2026-11-20
 # « Rust first » : ses types sont publics, ce n'est plus un noyau interne. `vynil-core` n'est
 # déclaré qu'avec ses seules features `http` et `rt` — jamais ses features `query_client`,
-# `prometheus`, `loki` (src/query_client.sdd).
+# `prometheus`, `loki` (src/observability/query_client.sdd).
 query_client = [
     "dep:vynil-core",
     "vynil-core/http",
@@ -76,20 +76,20 @@ query_client = [
     "dep:url",
     "dep:rustls-pki-types",
 ]
-# Connecteur Prometheus (src/prometheus.sdd) : porté depuis vynil-core 0.11.0 — n'implique que
+# Connecteur Prometheus (src/observability/prometheus.sdd) : porté depuis vynil-core 0.11.0 — n'implique que
 # le noyau (`http` et `rt` via `query_client`, pas `rhai`) ; la face script (`prometheus_module`,
 # `prometheus_mock`) demande `prometheus` + `rhai`.
 prometheus = ["query_client"]
-# Connecteur Loki (src/loki.sdd) : porté depuis vynil-core 0.11.0 — n'implique que
+# Connecteur Loki (src/observability/loki.sdd) : porté depuis vynil-core 0.11.0 — n'implique que
 # le noyau (`http` et `rt` via `query_client`, pas `rhai`) ; la face script (`loki_module`,
 # `loki_mock`) demande `loki` + `rhai`.
 loki = ["query_client"]
 # Face Rhai : active `vynil-core?/rhai` et `dep:chrono` — `chrono::DateTimeHandler` vient de
 # `vynil-core` (sous `rhai`), le crate `chrono` porte `chrono::Utc` des faces script
-# (`src/feeds.sdd`, `src/prometheus.sdd`) ; seule, n'ajoute aucun client.
+# (`src/feeds/mod.sdd`, `src/observability/prometheus.sdd`) ; seule, n'ajoute aucun client.
 rhai = ["dep:rhai", "vynil-core?/rhai", "dep:chrono"]
 # Métadonnées d'introspection Rhai : commentaires `///`, noms de paramètres et type de retour
-# portés par les inscriptions ; implique `rhai` (src/feeds.sdd).
+# portés par les inscriptions ; implique `rhai` (src/feeds/mod.sdd).
 metadata = ["rhai", "rhai/metadata"]
 
 [dependencies]
@@ -98,7 +98,7 @@ serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 thiserror = { version = "2", optional = true }
 tracing = { version = "0.1", optional = true }
-# feeds (src/feeds.sdd) : `vynil-core` fournit la seule voie réseau (`http::RestClient`) et le
+# feeds (src/feeds/mod.sdd) : `vynil-core` fournit la seule voie réseau (`http::RestClient`) et le
 # pont async → sync (`rt::block_on`) ; `feed-rs` 3.1 lit les flux, `sha2`/`hex` dérivent les
 # guid sans guid, `url` parse l'URL du flux, `chrono` porte `DateTimeHandler` (face Rhai).
 vynil-core = { version = "0.11", default-features = false, optional = true }
@@ -107,7 +107,7 @@ chrono = { version = "0.4", optional = true }
 hex = { version = "0.4", optional = true }
 sha2 = { version = "0.11", optional = true }
 url = { version = "2", optional = true }
-# query_client (src/query_client.sdd) : `tokio` porte l'échéance `time::timeout`, le pont
+# query_client (src/observability/query_client.sdd) : `tokio` porte l'échéance `time::timeout`, le pont
 # `task::spawn_blocking` de `run_blocking` et — pour qu'un appel hors de tout runtime tienne son
 # propre runtime multi-thread (`Must` « Sans runtime tokio courant ») — `rt-multi-thread`.
 # `rustls-pki-types` valide le CA serveur à la construction du client (même pré-validation que
@@ -119,11 +119,11 @@ rhai = { version = "1.23.3", optional = true }
 [dev-dependencies]
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }
-# Serveurs de mock des tests de src/feeds.rs (réseau local uniquement).
+# Serveurs de mock des tests de src/feeds/mod.rs (réseau local uniquement).
 httpmock = "0.9"
-# Round-trip serde du test `feed_entry_se_serialise_en_forme_normalisee` (src/feeds.rs).
+# Round-trip serde du test `feed_entry_se_serialise_en_forme_normalisee` (src/feeds/mod.rs).
 serde_json = "1"
-# Capture des faits `tracing` des tests (src/feeds.rs) : `Subscriber` confiné au fil via un
+# Capture des faits `tracing` des tests (src/feeds/mod.rs) : `Subscriber` confiné au fil via un
 # `Layer` de capture recopié localement — même déclaration que dans `vynil-core`, rien que
 # `registry`, pas `fmt` ni ses réglages gratuits.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }

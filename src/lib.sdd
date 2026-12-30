@@ -13,7 +13,7 @@ References:
 Must:
   Déclarer chaque module client sous `#[cfg(feature = "<client>")]`, avec `cfg_attr(docsrs, doc(cfg(..)))`.
   Porter l'exemption `cfg(test)` de la famille stricte du harnais.
-  Sous `feeds` ou `query_client`, ré-exporter `vynil_core::set_client_name` à la racine (./feeds.sdd).
+  Sous `feeds` ou `query_client`, ré-exporter `vynil_core::set_client_name` à la racine (./feeds/mod.sdd).
 
 Must not:
   Contenir une logique de client.

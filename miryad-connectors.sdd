@@ -7,7 +7,8 @@ Purpose:
     CLI sans serveur web (DSD `miryad-connectors`).
 
 Structure:
-  ./src/: un module par client, chaque fichier `.rs` avec sa spec `.sdd`
+  ./src/: un module par client, un répertoire par famille (`systemone`, `feeds`, `observability`), chaque
+    fichier `.rs` avec sa spec `.sdd`
   ./tests/: crates d'intégration, rattachées à la spec du contrat exercé
   ./dsd/: Domain et Solutions
   ./: specs transverses `tooling.sdd` et `.github/workflows/workflows.sdd`

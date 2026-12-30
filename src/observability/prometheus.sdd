@@ -21,9 +21,9 @@ Owns:
 
 References:
   ./query_client.sdd — noyau partagé : config, plafonds, flux, erreurs, identité, redaction.
-  ./lib.sdd, ./script.sdd
-  ../tooling.sdd
-  ../dsd/miryad-connectors/observability.md
+  /src/lib.sdd, /src/script.sdd
+  /tooling.sdd
+  /dsd/miryad-connectors/observability.md
   `vynil-core` 0.11.0 — `chrono::DateTimeHandler` (sous `rhai`)
 
 Can modify:
@@ -77,7 +77,7 @@ Must not:
     (`"1.5"`, `"NaN"`, `"+Inf"`) vers nombre est ici, jamais laissée au script.
 
 Depends on:
-  ./query_client.rs, ./script.rs
+  ./query_client.rs, /src/script.rs
   `vynil-core` — `chrono::DateTimeHandler`.
 
 Exposes:
@@ -175,7 +175,7 @@ Scenario: PrometheusClient rend les erreurs typées et refuse une plage inversé
   And un pas explicite trop fin donne `QueryError::StepTooFine` portant le pas minimal
 
 Done when:
-  Chaque Scenario est un test vert, la batterie de ../tooling.sdd passe (porte `prometheus` et
+  Chaque Scenario est un test vert, la batterie de /tooling.sdd passe (porte `prometheus` et
     `--all-features`), et les tâches jumelles sont cochées dans le même commit.
 
 Scenario: noyau sans rhai (prometheus)

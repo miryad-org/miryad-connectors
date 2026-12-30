@@ -1,7 +1,7 @@
 Spec: feeds — lecture de flux RSS/Atom
 
 Purpose:
-  Contrat groupé de ./feeds.rs et ./feeds_mock.rs : lecture de flux RSS/Atom, porté depuis `vynil-core` 0.11.0
+  Contrat groupé de ./mod.rs et ./mock.rs : lecture de flux RSS/Atom, porté depuis `vynil-core` 0.11.0
     (`src/feeds.sdd`, `feeds.rs`, `feeds_mock.rs`), DSD `miryad-connectors/feeds`.
   Le client ne connaît rien du modèle de données de l'appelant (stockage, planification, embedding : applicatifs).
   Niveau 1 `feed_read` : sans état, flux téléchargé en entier à chaque appel. Niveau 2 `feed_poll` : avec un curseur
@@ -10,18 +10,18 @@ Purpose:
     projections sur le même noyau.
 
 Owns:
-  ./feeds.rs
-  ./feeds_mock.rs
-  ../tests/feeds_client_name.rs
+  ./mod.rs
+  ./mock.rs
+  /tests/feeds_client_name.rs
 
 Can modify:
   /Cargo.toml, /Cargo.lock — features `feeds`, `rhai`, `metadata` et leurs dépendances
   /src/lib.rs — la déclaration des deux modules et le ré-export de `set_client_name`
 
 References:
-  ./lib.sdd
-  ../tooling.sdd
-  ../dsd/miryad-connectors/feeds.md
+  /src/lib.sdd
+  /tooling.sdd
+  /dsd/miryad-connectors/feeds.md
   `vynil-core` 0.11.0 — `http::RestClient` (seule voie réseau), `rt::block_on` (pont async → sync, honore le jeton
     d'annulation), `error_chain`, `chrono::DateTimeHandler` (sous `rhai`)
 
@@ -37,7 +37,7 @@ Must:
       feature `feeds`), optionnelle.
     Sous `feeds` seule, le noyau Rust compile, se teste et `rhai` est absent du graphe.
     N'existent que sous `feeds` + `rhai` : `feeds_rhai_register`, `feeds_module`, `to_rhai_map`, `FeedCursor::from_map`
-      et tout ./feeds_mock.rs. La feature `rhai` de la crate active `vynil-core?/rhai` et, seule, n'ajoute aucun client.
+      et tout ./mock.rs. La feature `rhai` de la crate active `vynil-core?/rhai` et, seule, n'ajoute aucun client.
     La feature `metadata` implique `rhai` et pose commentaires `///`, noms de paramètres et type de retour.
     Ne tirer `feed-rs` (`3.1` au moins) que sous `feeds`.
 
@@ -117,12 +117,12 @@ Tasks:
     3. écrire le test « le jeton de la query ne fuit pas », le voir échouer, puis retirer l'URL des erreurs ;
     4. mettre au niveau du harnais (`clippy` pedantic et famille stricte) sans changer le comportement.
     Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe sous `feeds`).
-  [x] Jumelle de ../tooling.sdd : portes `cargo test --no-default-features --features feeds` et
+  [x] Jumelle de /tooling.sdd : portes `cargo test --no-default-features --features feeds` et
     `--features feeds,rhai`.
   [x] Jumelle de /README.md : documenter `feeds`, ses fonctions de script et son double.
 
 Done when:
-  Chaque `Scenario` est un test vert et la batterie de ../tooling.sdd passe.
+  Chaque `Scenario` est un test vert et la batterie de /tooling.sdd passe.
 
 Scenario: Atom et RSS 2.0 donnent les mêmes entrées
   Given un flux Atom et un flux RSS 2.0 décrivant les mêmes deux entrées
