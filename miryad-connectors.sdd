@@ -16,6 +16,7 @@ Owns:
   ./Cargo.toml
   ./Cargo.lock
   ./README.md
+  ./CHANGELOG.md
   ./LICENSE
   ./.gitignore
   ./.cargo/audit.toml

@@ -1,4 +1,7 @@
+---
 name: Tests
+
+# Batterie de tooling.sdd, voir ./workflows.sdd.
 
 on:
   push:
@@ -9,8 +12,82 @@ on:
       - main
 
 jobs:
-  battery:
-    name: Batterie (tooling.sdd)
+  test:
+    name: Tests (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: socle
+            args: "--no-default-features"
+          - name: defaut
+            args: ""
+          - name: complet
+            args: "--all-features"
+          - name: feeds
+            args: "--no-default-features --features feeds"
+          - name: feeds-rhai
+            args: "--no-default-features --features feeds,rhai"
+          - name: prometheus
+            args: "--no-default-features --features prometheus"
+          - name: prometheus-rhai
+            args: "--no-default-features --features prometheus,rhai"
+          - name: loki
+            args: "--no-default-features --features loki"
+          - name: loki-rhai
+            args: "--no-default-features --features loki,rhai"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Installer la toolchain épinglée (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: cargo test (${{ matrix.name }})
+        run: cargo test ${{ matrix.args }}
+
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Installer la toolchain épinglée (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - name: cargo fmt --check
+        run: cargo fmt -- --check
+
+  clippy:
+    name: Clippy (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: socle
+            args: "--no-default-features"
+          - name: defaut
+            args: ""
+          - name: complet
+            args: "--all-features"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Installer la toolchain épinglée (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: cargo clippy (${{ matrix.name }})
+        run: cargo clippy --all-targets ${{ matrix.args }} -- -D warnings
+
+  features-isolation:
+    name: Clippy par feature isolée (cargo hack)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -23,24 +100,34 @@ jobs:
 
       - uses: taiki-e/install-action@cargo-hack
 
-      - run: cargo test
-      - run: cargo test --no-default-features
-      - run: cargo test --all-features
-      - run: cargo test --no-default-features --features feeds
-      - run: cargo test --no-default-features --features feeds,rhai
-      - run: cargo test --no-default-features --features prometheus
-      - run: cargo test --no-default-features --features prometheus,rhai
-      - run: cargo test --no-default-features --features loki
-      - run: cargo test --no-default-features --features loki,rhai
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo clippy --no-default-features --all-targets -- -D warnings
-      - run: cargo clippy --all-features --all-targets -- -D warnings
-      - run: cargo hack --each-feature clippy -- -D warnings
-      - name: Un client seul ne tire pas rhai (NFR-1)
+      - name: cargo hack --each-feature clippy
+        run: cargo hack --each-feature clippy -- -D warnings
+
+  no-rhai-graph:
+    name: rhai absent sans la feature (NFR-1)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Installer la toolchain épinglée (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Un client seul ne tire pas rhai
+        shell: bash
         run: |
           for feature in systemone feeds query_client prometheus loki; do
+            # Sortie standard vide attendue ; cargo tree sort en erreur quand rhai est absent du graphe.
             out=$(cargo tree --no-default-features --features "$feature" -e normal -i rhai 2>/dev/null || true)
             if [ -n "$out" ]; then echo "$feature tire rhai : $out" >&2; exit 1; fi
           done
-      - run: cargo fmt --check
+
+  specdd:
+    name: specdd lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
       - run: npx --yes specdd lint
