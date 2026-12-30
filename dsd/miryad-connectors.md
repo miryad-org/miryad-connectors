@@ -70,8 +70,6 @@ Hors Domain :
 - **FR-6 - MUST:** La première version d'un client est en lecture seule. Les écritures sont un lot distinct, avec sa
   propre décision de contrat (confirmation humaine, droits par handle).
     - **Source:** ISSUE vynil-org/vynil-core#60
-- **FR-7 - MUST:** Chaque client livre un double sans réseau, sous les mêmes noms de fonctions que le réel.
-    - **Source:** ISSUE vynil-org/vynil-core#60
 
 ## Unified Access Requirements
 
@@ -214,6 +212,7 @@ stocke rien ; elle donne de quoi tenir ce cache à jour.
 | Solution | Responsabilité | Ordre |
 |---|---|---|
 | `miryad-connectors/systemone` | Client de décision System One, migré de `miryad-core` | 1 |
+| `miryad-connectors/stablediffusion` | Génération et retouche d'images, API compatible OpenAI | avant `0.1.0` |
 | `miryad-connectors/mail` | Façade mail ; connecteurs JMAP puis IMAP | 2 |
 | `miryad-connectors/calendar` | Façade agenda ; JMAP ou CalDAV | après `mail` |
 | `miryad-connectors/contacts` | Façade contacts ; JMAP ou CardDAV | après `mail` |

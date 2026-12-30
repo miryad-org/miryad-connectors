@@ -1,0 +1,34 @@
+Spec: error — @StableDiffusionError
+
+Purpose:
+  Erreurs typées du client d'images, à code stable, et leur retryabilité.
+
+Owns:
+  ./error.rs
+
+References:
+  ./client.sdd
+
+Must:
+  `pub enum StableDiffusionError`, `#[derive(Debug, thiserror::Error)]` :
+    `Config(String)` → `MRD-SDIFFUSION-001: invalid configuration: {0}`
+    `Transport(reqwest::Error)` → `MRD-SDIFFUSION-002: transport error: {0}`
+    `Status { status: u16, body: String }` → `MRD-SDIFFUSION-003: image server rejected request (status {status}): {body}`
+    `InvalidResponse(String)` → `MRD-SDIFFUSION-004: invalid response: {0}`
+    `InvalidRequest(String)` → `MRD-SDIFFUSION-005: invalid request: {0}`
+  `pub fn retryable(&self) -> bool` : `Transport` si délai ou connexion ; `Status` si `429` ou `>= 500` ; faux sinon.
+
+Must not:
+  Porter l'URL ou la clé dans un message ou un `Debug`.
+
+Tasks:
+  [x] Type d'erreur et retryabilité.
+    Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe).
+
+Done when:
+  Les `Scenario` ont chacun un test vert.
+
+Scenario: les codes sont stables et la retryabilité suit le statut
+  Given une variante de chaque sorte et des statuts `400`, `403`, `429`, `500`
+  When `to_string()` et `retryable()` sont appelés
+  Then les codes vont de `-001` à `-005` et seuls `429` et `500` sont retryables

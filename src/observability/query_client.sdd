@@ -10,8 +10,7 @@ Purpose:
     Rust configuré par l'hôte (@crate::query_client::QueryClient), la lecture en flux bornée de la
     réponse (plafonds de séries, points, lignes et octets ; jamais de troncature silencieuse), le
     calcul du pas automatique et les erreurs typées. Les deux connecteurs ne sont que des formes de
-    réponse et de requête posées dessus ; le noyau n'a pas de mock propre (ses deux consommateurs
-    portent les leurs).
+    réponse et de requête posées dessus.
 
 Owns:
   ./query_client.rs

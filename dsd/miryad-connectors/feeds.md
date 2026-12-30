@@ -2,8 +2,8 @@
 
 ## Objective
 
-Migrer le lecteur de flux de `vynil-core` (`feed_read`, `feed_poll`, `FeedClient`, double) sans changer son
-comportement.
+Migrer le lecteur de flux de `vynil-core` (`feed_read`, `feed_poll`, `FeedClient`) sans changer son
+comportement. Le double de l'origine n'est pas repris (user instruction, 2026-12-30).
 
 ## Scope
 

@@ -28,6 +28,7 @@
 )]
 #![cfg(feature = "systemone")]
 
+use std::error::Error as _;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
@@ -57,6 +58,9 @@ struct Captured {
     method: String,
     path: String,
     authorization: Option<String>,
+    /// Nombre d'en-têtes `Authorization` reçus — Scenario « avec une clé, un seul en-tête
+    /// Authorization » (`client.sdd`).
+    authorization_count: usize,
     body: Vec<u8>,
 }
 
@@ -72,10 +76,12 @@ impl Recorder {
             .get(header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .map(str::to_string);
+        let authorization_count = headers.get_all(header::AUTHORIZATION).into_iter().count();
         let captured = Captured {
             method: method.to_string(),
             path: uri.path().to_string(),
             authorization,
+            authorization_count,
             body: body.to_vec(),
         };
         self.requests.lock().unwrap().push(captured);
@@ -341,4 +347,93 @@ async fn delai_depasse_est_transport_retryable() {
 
     assert!(matches!(err, SystemOneError::Transport(_)), "reçu {err:?}");
     assert!(err.retryable());
+}
+
+/// Scenario « les identifiants de `base_url` ne fuient pas » (`client.sdd`) : port fermé garanti
+/// (bind puis drop du listener), le `Debug` de la configuration, le message d'erreur, son
+/// `Debug` et la chaîne `source()` ne contiennent pas `secretpw`.
+#[tokio::test]
+async fn identifiants_de_base_url_ne_fuient_pas() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    let config = SystemOneConfig {
+        base_url: format!("http://u:secretpw@{addr}"),
+        ..SystemOneConfig::new("http://exemple.invalid")
+    };
+
+    let rendered = format!("{config:?}");
+    assert!(
+        !rendered.contains("secretpw"),
+        "fuite dans le Debug de la configuration : {rendered}"
+    );
+
+    let client = SystemOneClient::new(config).expect("configuration de test valide");
+    let err = client
+        .ask(&sample_request())
+        .await
+        .expect_err("un port fermé doit échouer en transport");
+    assert!(matches!(err, SystemOneError::Transport(_)), "reçu {err:?}");
+
+    let rendered = err.to_string();
+    assert!(
+        !rendered.contains("secretpw"),
+        "fuite dans le message : {rendered}"
+    );
+    let rendered = format!("{err:?}");
+    assert!(!rendered.contains("secretpw"), "fuite dans le Debug : {rendered}");
+    let mut cause = err.source();
+    while let Some(erreur) = cause {
+        let rendered = erreur.to_string();
+        assert!(
+            !rendered.contains("secretpw"),
+            "fuite dans la chaîne source() : {rendered}"
+        );
+        cause = erreur.source();
+    }
+}
+
+/// Scenario « avec une clé, un seul en-tête Authorization » (`client.sdd`) : `base_url` à
+/// identifiants et `api_key = Some("k")` — la requête reçue porte exactement un en-tête
+/// `Authorization`, `Bearer k` ; les identifiants de l'URL ne partent pas en `Basic`.
+#[tokio::test]
+async fn avec_une_cle_un_seul_entete_authorization() {
+    let recorder = Recorder::default();
+    let server = fixed_server(recorder.clone(), StatusCode::OK, r#"{"model":"m","answers":{}}"#);
+    let base = spawn(server).await;
+    let base_a_identifiants = format!("http://u:secretpw@{}", base.trim_start_matches("http://"));
+    let client = client_for(&base_a_identifiants, Some("k"), 5);
+
+    client.ask(&sample_request()).await.expect("ask doit réussir");
+
+    let received = recorder.all();
+    assert_eq!(received.len(), 1, "une seule requête attendue");
+    assert_eq!(
+        received[0].authorization.as_deref(),
+        Some("Bearer k"),
+        "le Bearer doit partir, pas le Basic des identifiants de l'URL"
+    );
+    assert_eq!(
+        received[0].authorization_count, 1,
+        "exactement un en-tête Authorization attendu"
+    );
+}
+
+/// Scenario « un schéma refusé n'est pas recopié » : `base_url = "admintoken:pw@hote"` →
+/// `Config` et son message ne contient pas `admintoken` (le schéma fait partie des
+/// identifiants de l'URL).
+#[test]
+fn un_schema_refuse_n_est_pas_recopie() {
+    let Err(err) = SystemOneClient::new(SystemOneConfig::new("admintoken:pw@hote")) else {
+        panic!("un schéma refusé doit être refusé en Config");
+    };
+    assert!(
+        matches!(err, SystemOneError::Config(_)),
+        "Config attendu, reçu {err:?}"
+    );
+    let rendered = err.to_string();
+    assert!(
+        !rendered.contains("admintoken"),
+        "fuite du schéma dans le message : {rendered}"
+    );
 }

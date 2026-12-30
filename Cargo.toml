@@ -42,9 +42,9 @@ default = []
 systemone = ["dep:reqwest", "dep:serde", "dep:serde_json", "dep:thiserror", "dep:tracing"]
 # Lecteur de flux RSS/Atom (src/feeds/mod.sdd) : le noyau Rust (`FeedClient`, `FeedEntry`,
 # `FeedCursor`, `feed_read`, `feed_poll`) tient sous `feeds` seul ; la face Rhai
-# (`feeds_rhai_register`, `feeds_module`, les conversions `to_rhai_map` / `from_map`) et le
-# double `feeds_mock` demandent `feeds` + `rhai`. `vynil-core` n'est déclaré qu'avec ses
-# seules features `http` et `rt` — jamais sa feature `feeds` (src/feeds/mod.sdd).
+# (`feeds_rhai_register`, `feeds_module`, les conversions `to_rhai_map` / `from_map`) demande
+# `feeds` + `rhai`. `vynil-core` n'est déclaré qu'avec ses seules features `http` et `rt` —
+# jamais sa feature `feeds` (src/feeds/mod.sdd).
 feeds = [
     "dep:vynil-core",
     "vynil-core/http",
@@ -77,17 +77,32 @@ query_client = [
     "dep:rustls-pki-types",
 ]
 # Connecteur Prometheus (src/observability/prometheus.sdd) : porté depuis vynil-core 0.11.0 — n'implique que
-# le noyau (`http` et `rt` via `query_client`, pas `rhai`) ; la face script (`prometheus_module`,
-# `prometheus_mock`) demande `prometheus` + `rhai`.
+# le noyau (`http` et `rt` via `query_client`, pas `rhai`) ; la face script (`prometheus_module`)
+# demande `prometheus` + `rhai`.
 prometheus = ["query_client"]
 # Connecteur Loki (src/observability/loki.sdd) : porté depuis vynil-core 0.11.0 — n'implique que
-# le noyau (`http` et `rt` via `query_client`, pas `rhai`) ; la face script (`loki_module`,
-# `loki_mock`) demande `loki` + `rhai`.
+# le noyau (`http` et `rt` via `query_client`, pas `rhai`) ; la face script (`loki_module`) demande
+# `loki` + `rhai`.
 loki = ["query_client"]
-# Face Rhai : active `vynil-core?/rhai` et `dep:chrono` — `chrono::DateTimeHandler` vient de
-# `vynil-core` (sous `rhai`), le crate `chrono` porte `chrono::Utc` des faces script
+# Client d'images compatibles OpenAI (src/stablediffusion/mod.sdd) : `reqwest` avec `multipart`
+# (envoi d'images), `base64` (données d'image encodées), `serde`/`serde_json`/`tracing` pour le
+# client lui-même. N'implique pas `rhai` : la face script (`module.rs`) demande
+# `rhai` + `stablediffusion`.
+stablediffusion = [
+    "dep:reqwest",
+    "reqwest/multipart",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:base64",
+    "dep:thiserror",
+    "dep:tracing",
+]
+# Face Rhai : active `vynil-core` (`rhai` et `rt` — `rt::block_on` porte les appels des faces
+# script hors runtime, `src/systemone/module.sdd`) et `dep:chrono` — `chrono::DateTimeHandler`
+# vient de `vynil-core` (sous `rhai`), le crate `chrono` porte `chrono::Utc` des faces script
 # (`src/feeds/mod.sdd`, `src/observability/prometheus.sdd`) ; seule, n'ajoute aucun client.
-rhai = ["dep:rhai", "vynil-core?/rhai", "dep:chrono"]
+# `rhai` porte `serde` : les faces convertissent `Dynamic` ↔ `serde_json` (`src/systemone/module.sdd`).
+rhai = ["dep:rhai", "dep:vynil-core", "vynil-core/rhai", "vynil-core/rt", "dep:chrono"]
 # Métadonnées d'introspection Rhai : commentaires `///`, noms de paramètres et type de retour
 # portés par les inscriptions ; implique `rhai` (src/feeds/mod.sdd).
 metadata = ["rhai", "rhai/metadata"]
@@ -98,6 +113,9 @@ serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 thiserror = { version = "2", optional = true }
 tracing = { version = "0.1", optional = true }
+# stablediffusion (src/stablediffusion/mod.sdd) : encodage/décodage des données d'image ; la
+# version 0.22 s'aligne sur le `base64` déjà porté par `reqwest`.
+base64 = { version = "0.22", optional = true }
 # feeds (src/feeds/mod.sdd) : `vynil-core` fournit la seule voie réseau (`http::RestClient`) et le
 # pont async → sync (`rt::block_on`) ; `feed-rs` 3.1 lit les flux, `sha2`/`hex` dérivent les
 # guid sans guid, `url` parse l'URL du flux, `chrono` porte `DateTimeHandler` (face Rhai).
@@ -114,7 +132,7 @@ url = { version = "2", optional = true }
 # `vynil-core` `http`).
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "time"], optional = true }
 rustls-pki-types = { version = "1.15", optional = true }
-rhai = { version = "1.23.3", optional = true }
+rhai = { version = "1.23.3", features = ["serde"], optional = true }
 
 [dev-dependencies]
 axum = "0.8"

@@ -1,8 +1,8 @@
 Spec: feeds — lecture de flux RSS/Atom
 
 Purpose:
-  Contrat groupé de ./mod.rs et ./mock.rs : lecture de flux RSS/Atom, porté depuis `vynil-core` 0.11.0
-    (`src/feeds.sdd`, `feeds.rs`, `feeds_mock.rs`), DSD `miryad-connectors/feeds`.
+  Lecture de flux RSS/Atom, porté depuis `vynil-core` 0.11.0
+    (`src/feeds.sdd`, `feeds.rs`), DSD `miryad-connectors/feeds`.
   Le client ne connaît rien du modèle de données de l'appelant (stockage, planification, embedding : applicatifs).
   Niveau 1 `feed_read` : sans état, flux téléchargé en entier à chaque appel. Niveau 2 `feed_poll` : avec un curseur
     opaque et versionné que l'appelant persiste tel quel, fetch conditionnel (ETag, Last-Modified) et détection des
@@ -11,12 +11,11 @@ Purpose:
 
 Owns:
   ./mod.rs
-  ./mock.rs
   /tests/feeds_client_name.rs
 
 Can modify:
   /Cargo.toml, /Cargo.lock — features `feeds`, `rhai`, `metadata` et leurs dépendances
-  /src/lib.rs — la déclaration des deux modules et le ré-export de `set_client_name`
+  /src/lib.rs — la déclaration du module et le ré-export de `set_client_name`
 
 References:
   /src/lib.sdd
@@ -27,7 +26,7 @@ References:
 
 Must:
   Portage fidèle : noms publics, sémantiques, curseur, codes et messages d'erreur sont ceux de l'origine. Seuls changent
-    les chemins (`miryad_connectors::feeds`, `::feeds_mock`), le type d'erreur, l'enregistrement Rhai (les aides
+    les chemins (`miryad_connectors::feeds`), le type d'erreur, l'enregistrement Rhai (les aides
     `Target` / `register_free_at` de `vynil-core` sont privées : les refaire localement) et le point « sans URL dans les
     erreurs » ci-dessous. Les tests d'origine sont repris avec le code.
 
@@ -36,8 +35,7 @@ Must:
     Déclarer `vynil-core = "0.11"`, `default-features = false`, avec pour seules features `http` et `rt` (jamais sa
       feature `feeds`), optionnelle.
     Sous `feeds` seule, le noyau Rust compile, se teste et `rhai` est absent du graphe.
-    N'existent que sous `feeds` + `rhai` : `feeds_rhai_register`, `feeds_module`, `to_rhai_map`, `FeedCursor::from_map`
-      et tout ./mock.rs. La feature `rhai` de la crate active `vynil-core?/rhai` et, seule, n'ajoute aucun client.
+    N'existent que sous `feeds` + `rhai` : `feeds_rhai_register`, `feeds_module`, `to_rhai_map`, `FeedCursor::from_map`. La feature `rhai` de la crate active `vynil-core` (`rhai`, `rt`) et, seule, n'ajoute aucun client.
     La feature `metadata` implique `rhai` et pose commentaires `///`, noms de paramètres et type de retour.
     Ne tirer `feed-rs` (`3.1` au moins) que sous `feeds`.
 
@@ -71,7 +69,7 @@ Must:
     `Transport(reqwest::Error)` → `Reqwest error: {0}` : délai, injoignable, TLS, corps interrompu
     `Status { status: u16, message: String }` → `Get query failed: {status}` : statut non 2xx hors `304`
     `Cancelled` → `CANCEL-001 operation cancelled` : annulation par le jeton de `vynil-core` pendant un appel synchrone
-    `Other(String)` → `Error: {0}` : fixture absente du double, pont tokio refusé, autre erreur de `vynil-core`
+    `Other(String)` → `Error: {0}` : pont tokio refusé, autre erreur de `vynil-core`
     En script, l'erreur arrive avec sa chaîne `source()` complète (`vynil_core::error_chain`).
 
   Sans URL dans les erreurs : retirer l'URL de toute `reqwest::Error` (`without_url`) avant de la porter — une URL de
@@ -80,12 +78,9 @@ Must:
   Identité de l'hôte : `vynil-core` panique si une requête part avant `set_client_name`. Toute requête réelle vérifie
     d'abord `vynil_core::client_name_is_set()` et rend sinon @FeedError::Other, dont le message nomme
     `set_client_name`. La crate ré-exporte `vynil_core::set_client_name` à sa racine, sous `feeds`, et ne pose jamais de
-    nom elle-même. Le double n'est pas concerné. Écart voulu avec l'origine.
+    nom elle-même. Écart voulu avec l'origine.
 
-  Double :
-    `feeds_mock_module(fixtures)` et `feeds_mock_rhai_register(engine, fixtures)` servent les mêmes noms que le réel,
-      simulent ETag et Last-Modified, sans réseau ni tokio. @FeedFixture : `url`, `body`, `etag`, `last_modified`.
-    Réel et double partagent la logique après fetch ; seul le fetch diffère.
+  Aucun double : celui de l'origine n'est pas repris (DSD `miryad-connectors/feeds`).
 
 Must not:
   Contacter autre chose que l'URL demandée, ni découvrir un flux depuis une page HTML.
@@ -99,7 +94,7 @@ Exposes:
   `FeedEntry`, `FeedCursor`, `FeedPollResult`, `PollStatus`, `FeedError`, `FeedClient`, `feed_read`, `feed_poll`
   `miryad_connectors::set_client_name` (ré-export)
   Sous `rhai` : `feeds_rhai_register` (`feed_read`, `feed_poll`), `feeds_module` (`read`, `poll`, appelables seulement
-    qualifiés), `feeds_mock::{feeds_mock_module, feeds_mock_rhai_register, FeedFixture}`
+    qualifiés)
 
 Accepts:
   Script : `feed_read(url: string, since: () | i64 | DateTimeHandler)`, `feed_poll(url: string, cursor: () | map)`
@@ -120,6 +115,8 @@ Tasks:
   [x] Jumelle de /tooling.sdd : portes `cargo test --no-default-features --features feeds` et
     `--features feeds,rhai`.
   [x] Jumelle de /README.md : documenter `feeds`, ses fonctions de script et son double.
+  [x] Retirer le double (`feeds_mock`) et ses tests.
+    Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe).
 
 Done when:
   Chaque `Scenario` est un test vert et la batterie de /tooling.sdd passe.
@@ -226,12 +223,6 @@ Scenario: un curseur de vynil-core est accepté
 Scenario: module et enregistreur global sont équivalents
   Given un engine avec `feeds_rhai_register` et un autre avec `feeds_module()` sous le nom `feeds`
   Then `feed_read` / `feed_poll` et `feeds::read` / `feeds::poll` rendent le même résultat
-
-Scenario: le double simule ETag et Last-Modified
-  Given une fixture avec `etag`, et une autre avec `last_modified` seul
-  When un script sonde deux fois par `feeds_mock_module`
-  Then le second passage rend `not_modified`, sans réseau ; une URL sans fixture échoue en la nommant sans identifiants ni query
-  (`http://u:p@h/f?token=s3cr3t` → ni `u:p` ni `s3cr3t`, en Rust comme en script)
 
 Scenario: fonctions documentées sous metadata
   Given la feature `metadata`

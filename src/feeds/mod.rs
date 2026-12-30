@@ -28,9 +28,6 @@
 
 use std::collections::HashSet;
 
-#[cfg(feature = "rhai")]
-use std::sync::Arc;
-
 use feed_rs::{model::Entry as RsEntry, parser};
 #[cfg(feature = "rhai")]
 use rhai::{
@@ -93,8 +90,7 @@ pub enum FeedError {
     #[error("CANCEL-001 operation cancelled")]
     Cancelled,
 
-    /// Catch-all: fixture absent from the double, refused tokio bridge, other `vynil-core`
-    /// error.
+    /// Catch-all: refused tokio bridge, other `vynil-core` error.
     #[error("Error: {0}")]
     Other(String),
 }
@@ -134,7 +130,7 @@ impl From<vynil_core::Error> for FeedError {
 /// refait localement au minimum — `src/feeds/mod.sdd` « Must ») : une même liste d'enregistrements
 /// appliquée à un [`Engine`] (l'enregistreur) ou à un [`Module`] (le jumeau module).
 #[cfg(feature = "rhai")]
-pub(crate) enum Target<'a> {
+enum Target<'a> {
     /// L'enregistreur : les fonctions tombent dans l'espace de noms global de l'engine.
     Engine(&'a mut Engine),
     /// Le jumeau module : les fonctions s'enregistrent sous un nom court, appelables seulement
@@ -348,40 +344,9 @@ impl PollStatus {
     }
 }
 
-/// What a poll or read pass is served by: the live fetch through [`vynil_core::http::RestClient`], or
-/// the fixture table of the mock twin (`feeds_mock`, same module shape, `ETag` / `Last-Modified`
-/// simulated, no network and no `tokio`).
-pub(crate) enum Backend {
-    /// Real connector: fetch through `RestClient`, bridged by `rt::block_on`.
-    Live,
-    /// Fixture table of the mock: (url → served body + validators), no network, no `tokio`.
-    #[cfg(feature = "rhai")]
-    Fixtures(Arc<Vec<FixtureBody>>),
-}
-
-impl Clone for Backend {
-    fn clone(&self) -> Self {
-        match self {
-            Self::Live => Self::Live,
-            #[cfg(feature = "rhai")]
-            Self::Fixtures(pairs) => Self::Fixtures(Arc::clone(pairs)),
-        }
-    }
-}
-
-/// One fixture served by [`Backend::Fixtures`]: the body served for `url` plus the validators
-/// the double answers conditionals with.
-#[cfg(feature = "rhai")]
-pub(crate) struct FixtureBody {
-    pub(crate) url: String,
-    pub(crate) body: String,
-    pub(crate) etag: Option<String>,
-    pub(crate) last_modified: Option<String>,
-}
-
-/// Outcome of one HTTP exchange of the kernel, live or mocked.
+/// Outcome of one HTTP exchange of the kernel.
 enum Fetch {
-    /// `304 Not Modified` (or the mock's equivalent of it).
+    /// `304 Not Modified`.
     NotModified,
     /// A body was served, with the validators to carry in the next cursor.
     Body {
@@ -401,7 +366,7 @@ enum Fetch {
 /// URL as [`FeedError::Invalid`]. Credentials embedded in `url` are dropped (never logged).
 /// Without a host identity (`vynil_core::client_name_is_set` false), no request goes out at all:
 /// [`FeedError::Other`] names [`crate::set_client_name`] (`src/feeds/mod.sdd`, « Identité de
-/// l'hôte ») — the `feeds_mock` double never reaches this function.
+/// l'hôte »).
 async fn fetch_live(
     template: Option<&RestClient>,
     url: &str,
@@ -410,7 +375,7 @@ async fn fetch_live(
 ) -> Result<Fetch> {
     // Identité de l'hôte (`src/feeds/mod.sdd`, « Identité de l'hôte ») : `vynil-core` panique si
     // une requête part avant `set_client_name`. Toute requête réelle vérifie d'abord le nom
-    // posé et rend sinon l'erreur nommant la fonction à appeler ; le double n'est pas concerné.
+    // posé et rend sinon l'erreur nommant la fonction à appeler.
     if !vynil_core::client_name_is_set() {
         return Err(FeedError::Other(
             "feeds: host identity not configured — call set_client_name(...) before any feed request"
@@ -470,43 +435,12 @@ async fn fetch_live(
     })
 }
 
-/// The fixture twin of [`fetch_live`]: synchronous, answered from the fixture table, no network
-/// and no `tokio` (a double never calls `block_on`).
-#[cfg(feature = "rhai")]
-fn fetch_fixture(
-    fixtures: &[FixtureBody],
-    url: &str,
-    cursor: &FeedCursor,
-    conditional: bool,
-) -> Result<Fetch> {
-    let fixture = fixtures
-        .iter()
-        .find(|f| f.url == url)
-        .ok_or_else(|| FeedError::Other(format!("feeds_mock: no fixture for {}", url_for_message(url))))?;
-    let validator_matches = cursor.etag.is_some() && cursor.etag == fixture.etag;
-    let validator_matches = validator_matches
-        || (cursor.last_modified.is_some() && cursor.last_modified == fixture.last_modified);
-    if conditional && validator_matches {
-        return Ok(Fetch::NotModified);
-    }
-    Ok(Fetch::Body {
-        bytes: fixture.body.clone().into_bytes(),
-        etag: fixture.etag.clone(),
-        last_modified: fixture.last_modified.clone(),
-    })
-}
-
 /// The synchronous fetch of the kernel: the live exchange bridged once by
-/// `vynil_core::rt::block_on`, or the fixture twin. Only this step differs between the live and
-/// the mocked kernels.
-fn fetch_blocking(backend: &Backend, url: &str, cursor: &FeedCursor, conditional: bool) -> Result<Fetch> {
-    match backend {
-        Backend::Live => vynil_core::rt::block_on(fetch_live(None, url, cursor, conditional))
-            .map_err(FeedError::from)
-            .and_then(|r| r),
-        #[cfg(feature = "rhai")]
-        Backend::Fixtures(fixtures) => fetch_fixture(fixtures, url, cursor, conditional),
-    }
+/// `vynil_core::rt::block_on`.
+fn fetch_blocking(url: &str, cursor: &FeedCursor, conditional: bool) -> Result<Fetch> {
+    vynil_core::rt::block_on(fetch_live(None, url, cursor, conditional))
+        .map_err(FeedError::from)
+        .and_then(|r| r)
 }
 
 /// `scheme://host[:port]` of `parsed`, userinfo deliberately dropped (a credential-bearing URL
@@ -521,21 +455,6 @@ fn base_without_credentials(parsed: &url::Url) -> Result<String> {
         let _ = write!(base, ":{port}");
     }
     Ok(base)
-}
-
-/// The URL as an error message may name it: userinfo and query stripped (a credential-bearing URL
-/// must never reach an error message, `mod.sdd`), path kept. An unreadable URL is not copied.
-#[cfg(feature = "rhai")]
-fn url_for_message(url: &str) -> String {
-    match url::Url::parse(url) {
-        Ok(mut parsed) => {
-            let _ = parsed.set_username("");
-            let _ = parsed.set_password(None);
-            parsed.set_query(None);
-            parsed.to_string()
-        }
-        Err(_) => "<unreadable url>".to_string(),
-    }
 }
 
 /// One response header as text, `None` when absent or not valid UTF-8.
@@ -676,15 +595,15 @@ fn poll_after_fetch(fetched: Fetch, url: &str, cursor: &FeedCursor) -> Result<Fe
     }
 }
 
-/// The read kernel, live or mocked: a full unconditional download, normalized and filtered.
-fn read_core(backend: &Backend, url: &str, since: Option<i64>) -> Result<Vec<FeedEntry>> {
-    let fetched = fetch_blocking(backend, url, &FeedCursor::default(), false)?;
+/// The read kernel: a full unconditional download, normalized and filtered.
+fn read_core(url: &str, since: Option<i64>) -> Result<Vec<FeedEntry>> {
+    let fetched = fetch_blocking(url, &FeedCursor::default(), false)?;
     read_after_fetch(fetched, url, since)
 }
 
-/// The poll kernel, live or mocked.
-fn poll_core(backend: &Backend, url: &str, cursor: &FeedCursor) -> Result<FeedPollResult> {
-    let fetched = fetch_blocking(backend, url, cursor, true)?;
+/// The poll kernel.
+fn poll_core(url: &str, cursor: &FeedCursor) -> Result<FeedPollResult> {
+    let fetched = fetch_blocking(url, cursor, true)?;
     poll_after_fetch(fetched, url, cursor)
 }
 
@@ -697,7 +616,7 @@ fn poll_core(backend: &Backend, url: &str, cursor: &FeedCursor) -> Result<FeedPo
 /// [`FeedError::Invalid`] on a non-feed body, [`FeedError::Transport`] on transport failure,
 /// [`FeedError::Status`] on a non-2xx status.
 pub fn feed_read(url: &str, since: Option<i64>) -> Result<Vec<FeedEntry>> {
-    read_core(&Backend::Live, url, since)
+    read_core(url, since)
 }
 
 /// Polls the feed at `url` with `cursor`: a conditional fetch (`If-None-Match` /
@@ -710,7 +629,7 @@ pub fn feed_read(url: &str, since: Option<i64>) -> Result<Vec<FeedEntry>> {
 /// already typed): malformed cursors fail at `FeedCursor::from_map` (the script-map face,
 /// `feeds` + `rhai` only).
 pub fn feed_poll(url: &str, cursor: &FeedCursor) -> Result<FeedPollResult> {
-    poll_core(&Backend::Live, url, cursor)
+    poll_core(url, cursor)
 }
 
 // ── Script faces and the motif double cible ─────────────────────────────────────
@@ -759,9 +678,9 @@ fn parse_since(value: &Dynamic) -> RhaiRes<Option<i64>> {
 
 /// Script face of the read kernel.
 #[cfg(feature = "rhai")]
-fn read_script(backend: &Backend, url: &str, since: &Dynamic) -> RhaiRes<Array> {
+fn read_script(url: &str, since: &Dynamic) -> RhaiRes<Array> {
     let since = parse_since(since)?;
-    let entries = read_core(backend, url, since).map_err(rhai_err)?;
+    let entries = read_core(url, since).map_err(rhai_err)?;
     Ok(entries
         .into_iter()
         .map(|e| Dynamic::from(e.to_rhai_map()))
@@ -771,7 +690,7 @@ fn read_script(backend: &Backend, url: &str, since: &Dynamic) -> RhaiRes<Array> 
 /// Script face of the poll kernel: `()` is the empty cursor, a map is parsed by
 /// [`FeedCursor::from_map`], anything else is a typed cursor error.
 #[cfg(feature = "rhai")]
-fn poll_script(backend: &Backend, url: &str, cursor: &Dynamic) -> RhaiRes<Map> {
+fn poll_script(url: &str, cursor: &Dynamic) -> RhaiRes<Map> {
     let cursor = if cursor.is_unit() {
         FeedCursor::default()
     } else if let Some(map) = cursor.clone().try_cast::<Map>() {
@@ -782,7 +701,7 @@ fn poll_script(backend: &Backend, url: &str, cursor: &Dynamic) -> RhaiRes<Map> {
             cursor.type_name()
         ))));
     };
-    let result = poll_core(backend, url, &cursor).map_err(rhai_err)?;
+    let result = poll_core(url, &cursor).map_err(rhai_err)?;
     let entries: Array = result
         .entries
         .into_iter()
@@ -799,24 +718,22 @@ fn poll_script(backend: &Backend, url: &str, cursor: &Dynamic) -> RhaiRes<Map> {
 /// parameter names and its `///` comment (both under `metadata` only), applied to the engine or
 /// the module.
 #[cfg(feature = "rhai")]
-pub(crate) fn feeds_fns(target: &mut Target<'_>, backend: &Backend) {
-    let read_backend = backend.clone();
+fn feeds_fns(target: &mut Target<'_>) {
     register_free_at(
         target,
         "feed_read",
         "read",
         FEED_READ_DOC,
         FEED_READ_PARAMS,
-        move |url: ImmutableString, since: Dynamic| read_script(&read_backend, url.as_str(), &since),
+        |url: ImmutableString, since: Dynamic| read_script(url.as_str(), &since),
     );
-    let poll_backend = backend.clone();
     register_free_at(
         target,
         "feed_poll",
         "poll",
         FEED_POLL_DOC,
         FEED_POLL_PARAMS,
-        move |url: ImmutableString, cursor: Dynamic| poll_script(&poll_backend, url.as_str(), &cursor),
+        |url: ImmutableString, cursor: Dynamic| poll_script(url.as_str(), &cursor),
     );
 }
 
@@ -828,7 +745,7 @@ pub(crate) fn feeds_fns(target: &mut Target<'_>, backend: &Backend) {
 #[cfg(feature = "rhai")]
 #[cfg_attr(docsrs, doc(cfg(feature = "rhai")))]
 pub fn feeds_rhai_register(engine: &mut Engine) {
-    feeds_fns(&mut Target::Engine(engine), &Backend::Live);
+    feeds_fns(&mut Target::Engine(engine));
 }
 
 /// Module twin of [`feeds_rhai_register`]: the same two functions under short qualified names
@@ -840,7 +757,7 @@ pub fn feeds_rhai_register(engine: &mut Engine) {
 #[must_use]
 pub fn feeds_module() -> Module {
     let mut module = Module::new();
-    feeds_fns(&mut Target::Module(&mut module), &Backend::Live);
+    feeds_fns(&mut Target::Module(&mut module));
     module
 }
 

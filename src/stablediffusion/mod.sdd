@@ -1,0 +1,38 @@
+Spec: mod — agrégation du module `stablediffusion`
+
+Purpose:
+  Client des routes d'images compatibles OpenAI, telles que les sert `sd-server` (DSD
+    `miryad-connectors/stablediffusion`).
+
+Owns:
+  ./mod.rs
+
+Can modify:
+  /Cargo.toml, /Cargo.lock — la feature `stablediffusion` et ses dépendances
+  /src/lib.rs — la déclaration des modules
+
+References:
+  ./client.sdd, ./error.sdd, ./module.sdd
+  /src/redact.sdd
+
+Must:
+  Ré-exporter à plat : `StableDiffusionClient`, `StableDiffusionConfig`, `ImageParams`, `ImageFormat`, `ImageResponse`,
+    `StableDiffusionError` ; sous `rhai` en plus, `stablediffusion_module`.
+  Feature `stablediffusion`, hors `default`, avec pour seules dépendances optionnelles `reqwest` (`rustls-tls`, `json`,
+    `multipart`), `serde`, `serde_json`, `base64`, `thiserror` et `tracing`.
+  Compiler sous `#[cfg(feature = "stablediffusion")]` posé dans /src/lib.rs.
+
+Must not:
+  Lire ou écrire un fichier ; dépendre, sans `rhai`, de `vynil-core` ou de `rhai`.
+
+Tasks:
+  [x] Déclaration, feature et dépendances.
+    Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe).
+
+Done when:
+  Les ré-exports sont ceux de `Must` et `cargo hack --each-feature clippy` passe.
+
+Scenario: la feature seule ne tire pas rhai
+  Given la feature `stablediffusion` seule
+  When `cargo tree --no-default-features --features stablediffusion -e normal -i rhai` est lancé
+  Then la sortie standard est vide

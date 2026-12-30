@@ -29,7 +29,8 @@ Must:
   @SystemOneConfig — struct `pub`, champs `pub` : `base_url: String` (ex. `https://ai.kydah.example`,
     sans le chemin `/v1/systemone`), `api_key: Option<String>`, `timeout_secs: u64`.
     `SystemOneConfig::new(base_url: impl Into<String>) -> Self` met `api_key: None`, `timeout_secs: 30`.
-    `impl Debug` **manuel** qui remplace `api_key` par `"<redacted>"` si présente.
+    `impl Debug` **manuel** qui remplace `api_key` par `"<redacted>"` si présente et rend `base_url` par
+    `display_url` (../redact.sdd).
   @SystemOneRequest — struct `pub`, `#[derive(Debug, Clone, Serialize)]`, champs `pub` : `model: String`,
     `state: Value`, `questions: Map<String, Value>`. Sérialisé tel quel (aucun renommage).
   @SystemOneResponse — struct `pub`, `#[derive(Debug, Clone, Deserialize)]`, champs `pub` :
@@ -45,10 +46,12 @@ Must:
     `SystemOneError::Status { status, body }` avec `body` = début du corps tronqué à 512 caractères
     (lecture du corps échouée → `body` vide, jamais une erreur de plus) ; réponse `2xx` non
     désérialisable en @SystemOneResponse → `InvalidResponse(<message serde>)` ; échec réseau ou délai →
-    `Transport`. Aucune nouvelle tentative interne : la politique de retry appartient à l'appelant
+    `Transport`, l'URL retirée de l'erreur (`reqwest::Error::without_url`). Aucune nouvelle tentative interne : la politique de retry appartient à l'appelant
     (il rejoue sur `retryable()`).
   `ask` ne valide pas `questions` (la validation `422` est faite par l'API) et ne modifie jamais la requête.
-  Traces `tracing::debug!` autorisées : URL, statut, durée ; jamais la clé, jamais `state`.
+  Traces `tracing::debug!` autorisées : URL passée par `display_url`, statut, durée ; jamais la clé, jamais `state`.
+  Identifiants dans `base_url` : acceptés. Sans `api_key` ils partent en `Authorization: Basic` ; avec `api_key`, un seul
+    en-tête `Authorization` part, le Bearer.
   Compiler sous `#[cfg(feature = "systemone")]`.
 
 Must not:
@@ -83,10 +86,8 @@ Handles:
 Tasks:
   [x] Port depuis `miryad-core` 558eb5e, comportement inchangé ; seul le nom de crate change dans le test d'intégration.
     Validé 2026-12-16 (validator PASS : batterie verte, 15 tests, `rhai` absent du graphe).
-    [?] Une `base_url` à identifiants (`https://u:p@hote`) fuit par le `Debug` de `SystemOneConfig` et par la trace
-      `debug`, contre DSD `miryad-connectors` `NFR-3` ; `reqwest` en ferait aussi un en-tête Basic qui évincerait
-      `api_key` (lu dans les sources de `reqwest` 0.12.28, non testé). Choix provisoire : comportement d'origine
-      conservé. Recommandé : refuser ces URL dans `new`, en tâche distincte.
+  [x] Masquer les identifiants de `base_url` (`Debug`, trace, erreur) et n'envoyer qu'un en-tête `Authorization`.
+    Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe).
 
 Done when:
   Les `Scenario` ont chacun un test nommé vert, sous `systemone` seul et sous `--all-features`.
@@ -132,6 +133,21 @@ Scenario: la configuration invalide est refusée à la construction
   Given `base_url = "ftp://x"`, puis `"pas une url"`, puis `timeout_secs = 0`
   When `SystemOneClient::new` est appelé
   Then chaque résultat est @Err(SystemOneError::Config(_))
+
+Scenario: les identifiants de base_url ne fuient pas
+  Given `base_url = "http://u:secretpw@127.0.0.1:<port fermé>"`
+  When le `Debug` de la configuration est formaté et `ask` échoue en transport
+  Then ni le `Debug` ni le message d'erreur et sa chaîne `source()` ne contiennent `secretpw`
+
+Scenario: avec une clé, un seul en-tête Authorization
+  Given une `base_url` à identifiants et `api_key = Some("k")`
+  When `ask` est appelé
+  Then la requête reçue porte exactement un en-tête `Authorization`, `Bearer k`
+
+Scenario: un schéma refusé n'est pas recopié
+  Given `base_url = "admintoken:pw@hote"`
+  When `SystemOneClient::new` est appelé
+  Then le résultat est `Config` et son message ne contient pas `admintoken`
 
 Scenario: la clé n'apparaît jamais dans Debug
   Given `SystemOneConfig { api_key: Some("secret"), .. }`

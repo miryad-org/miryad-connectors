@@ -13,7 +13,7 @@ References:
   /dsd/miryad-connectors/observability.md
 
 Must:
-  Déclarer chaque module sous la porte de sa feature, les doubles sous la feature de leur client et `rhai`.
+  Déclarer chaque module sous la porte de sa feature.
   Rester privé : /src/lib.rs ré-exporte chaque module à la racine (`miryad_connectors::prometheus`, etc.).
 
 Must not:

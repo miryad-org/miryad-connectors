@@ -50,6 +50,10 @@ cargo test --no-default-features --features prometheus
 cargo test --no-default-features --features prometheus,rhai
 cargo test --no-default-features --features loki
 cargo test --no-default-features --features loki,rhai
+cargo test --no-default-features --features systemone
+cargo test --no-default-features --features systemone,rhai
+cargo test --no-default-features --features stablediffusion
+cargo test --no-default-features --features stablediffusion,rhai
 cargo clippy --all-targets -- -D warnings
 cargo clippy --no-default-features --all-targets -- -D warnings
 cargo clippy --all-features --all-targets -- -D warnings

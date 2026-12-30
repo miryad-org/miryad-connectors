@@ -1,0 +1,49 @@
+Spec: module — face Rhai de `stablediffusion`
+
+Purpose:
+  Module d'hôte Rhai sur @StableDiffusionClient, images en `Blob`.
+
+Owns:
+  ./module.rs
+
+References:
+  ./client.sdd, ./error.sdd
+  /src/script.sdd, /src/systemone/module.sdd
+  /dsd/miryad-connectors/stablediffusion.md
+
+Must:
+  Compiler sous `all(feature = "stablediffusion", feature = "rhai")`.
+  `stablediffusion_module(client)` offre :
+    `generate(prompt)`, `generate(prompt, options)`
+    `edit(prompt, images)`, `edit(prompt, images, options)` — `images` : un `Blob` ou un tableau de `Blob`
+  `options` : map aux clés `n`, `size` (`"LxH"`), `output_format` (`"png"`, `"jpeg"`, `"webp"`), `seed`, `steps`,
+    `negative_prompt`, `cfg`, et `mask` (`Blob`, `edit` seulement). Clé inconnue ou type faux : erreur la nommant.
+  Retour : tableau de `Blob`.
+  Appels par `vynil_core::rt::block_on`.
+  Toute erreur est une erreur de script, jamais une panique.
+  Sous `metadata`, les fonctions portent commentaire et noms de paramètres.
+
+Must not:
+  Lire ou écrire un fichier ; offrir au script l'URL, la clé, le modèle ou les plafonds.
+
+Tasks:
+  [x] Module, avec `metadata`.
+    Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe).
+
+Done when:
+  Chaque `Scenario` est un test vert sous `stablediffusion,rhai`, la batterie de /tooling.sdd passe.
+
+Scenario: générer puis retoucher
+  Given un serveur local
+  When le script appelle `generate` puis `edit` sur le `Blob` obtenu, avec un masque
+  Then les deux rendent des `Blob` et le serveur reçoit les octets du premier dans la seconde requête
+
+Scenario: une option inconnue est refusée
+  Given `#{stpes: 4}`
+  When le script appelle `generate`
+  Then l'erreur nomme `stpes` et aucune requête n'est partie
+
+Scenario: les plafonds tiennent aussi depuis un script
+  Given `#{n: 100}`
+  When le script appelle `generate`
+  Then l'appel échoue en `MRD-SDIFFUSION-005`

@@ -37,6 +37,14 @@ jobs:
             args: "--no-default-features --features loki"
           - name: loki-rhai
             args: "--no-default-features --features loki,rhai"
+          - name: systemone
+            args: "--no-default-features --features systemone"
+          - name: systemone-rhai
+            args: "--no-default-features --features systemone,rhai"
+          - name: stablediffusion
+            args: "--no-default-features --features stablediffusion"
+          - name: stablediffusion-rhai
+            args: "--no-default-features --features stablediffusion,rhai"
     steps:
       - uses: actions/checkout@v7
 
@@ -118,7 +126,7 @@ jobs:
       - name: Un client seul ne tire pas rhai
         shell: bash
         run: |
-          for feature in systemone feeds query_client prometheus loki; do
+          for feature in systemone stablediffusion feeds query_client prometheus loki; do
             # Sortie standard vide attendue ; cargo tree sort en erreur quand rhai est absent du graphe.
             out=$(cargo tree --no-default-features --features "$feature" -e normal -i rhai 2>/dev/null || true)
             if [ -n "$out" ]; then echo "$feature tire rhai : $out" >&2; exit 1; fi

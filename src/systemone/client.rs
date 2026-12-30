@@ -19,7 +19,8 @@ const ERROR_BODY_MAX_CHARS: usize = 512;
 /// caractères sont toujours atteints avant cette borne quand le corps est assez long.
 const ERROR_BODY_PROBE_BYTES: usize = ERROR_BODY_MAX_CHARS * 4;
 
-/// Configuration du client. `api_key` n'apparaît jamais dans `Debug`.
+/// Configuration du client. Ni `api_key` ni les identifiants de `base_url` n'apparaissent dans
+/// `Debug` (`client.sdd`).
 pub struct SystemOneConfig {
     /// Racine de l'API, sans le chemin `/v1/systemone` (ex. `https://ai.kydah.example`).
     pub base_url: String,
@@ -44,7 +45,7 @@ impl SystemOneConfig {
 impl fmt::Debug for SystemOneConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SystemOneConfig")
-            .field("base_url", &self.base_url)
+            .field("base_url", &crate::redact::display_url(&self.base_url))
             .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
             .field("timeout_secs", &self.timeout_secs)
             .finish()
@@ -100,13 +101,20 @@ impl SystemOneClient {
             ));
         }
         let base = base_url.trim_end_matches('/');
-        let url = reqwest::Url::parse(&format!("{base}/v1/systemone"))
+        let mut url = reqwest::Url::parse(&format!("{base}/v1/systemone"))
             .map_err(|err| SystemOneError::Config(format!("base_url invalide : {err}")))?;
         if !matches!(url.scheme(), "http" | "https") {
-            return Err(SystemOneError::Config(format!(
-                "schéma `{}` refusé, http ou https attendu",
-                url.scheme()
-            )));
+            // Le schéma refusé n'est pas recopié (`client.sdd`) : il fait partie des
+            // identifiants de `base_url`.
+            return Err(SystemOneError::Config(
+                "schéma refusé, http ou https attendu".to_string(),
+            ));
+        }
+        if api_key.is_some() {
+            // `client.sdd` : avec une clé, un seul en-tête `Authorization` part, le Bearer ;
+            // les identifiants de l'URL sont retirés pour qu'ils ne partent pas en `Basic`.
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
         }
         let mut headers = reqwest::header::HeaderMap::new();
         if let Some(key) = api_key.as_deref() {
@@ -132,17 +140,18 @@ impl SystemOneClient {
     /// `2xx` (corps tronqué à 512 caractères), `InvalidResponse` pour un `2xx` non décodable.
     pub async fn ask(&self, request: &SystemOneRequest) -> Result<SystemOneResponse, SystemOneError> {
         let started = Instant::now();
-        tracing::debug!(url = %self.url, "requête System One");
+        let display_base_url = crate::redact::display_url(self.url.as_str());
+        tracing::debug!(url = %display_base_url, "requête System One");
         let response = self
             .http
             .post(self.url.clone())
             .json(request)
             .send()
             .await
-            .map_err(SystemOneError::Transport)?;
+            .map_err(|err| SystemOneError::Transport(err.without_url()))?;
         let status = response.status();
         tracing::debug!(
-            url = %self.url,
+            url = %display_base_url,
             status = status.as_u16(),
             elapsed = ?started.elapsed(),
             "réponse System One"
@@ -154,7 +163,10 @@ impl SystemOneClient {
                 body,
             });
         }
-        let bytes = response.bytes().await.map_err(SystemOneError::Transport)?;
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|err| SystemOneError::Transport(err.without_url()))?;
         serde_json::from_slice::<SystemOneResponse>(&bytes)
             .map_err(|err| SystemOneError::InvalidResponse(err.to_string()))
     }

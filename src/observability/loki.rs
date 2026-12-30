@@ -164,30 +164,9 @@ impl LokiClient {
 // ── Face script (issue #78) ─────────────────────────────────────────────────
 //
 // Gated `rhai` in its entirety: the kernel above keeps no Rhai type in any of its signatures,
-// `rhai` is what wires the host module and its mock twin (loki.sdd, `Must`).
+// `rhai` is what wires the host module (loki.sdd, `Must`).
 
-#[cfg(feature = "rhai")]
-/// What a streaming read is served by: the live kernel client, or the fixture table of the mock
-/// (the `loki_mock` twin, same module shape and same output forms).
-pub(crate) enum Backend {
-    /// Real connector over the query kernel.
-    Live(QueryClient),
-    /// Fixture table of the mock: (`LogQL` expression → normalized response), no network.
-    Fixtures(std::sync::Arc<Vec<(String, LogsResult)>>),
-}
-
-#[cfg(feature = "rhai")]
-impl Clone for Backend {
-    fn clone(&self) -> Self {
-        match self {
-            Self::Live(client) => Self::Live(client.clone()),
-            Self::Fixtures(pairs) => Self::Fixtures(std::sync::Arc::clone(pairs)),
-        }
-    }
-}
-
-/// `///` comment and parameter names of `query_range` (carried under `metadata` only, one source
-/// for the real module and its mock twin).
+/// `///` comment and parameter names of `query_range` (carried under `metadata` only).
 #[cfg(feature = "rhai")]
 pub(crate) const QUERY_RANGE_DOC: &[&str] = &[
     "/// Range log query `expr` (LogQL) from `start` to `end` (i64 UTC milliseconds or",
@@ -213,15 +192,13 @@ pub(crate) const QUERY_RANGE_PARAMS: &[&str] = &[
 #[must_use]
 pub fn loki_module(client: QueryClient) -> Module {
     let mut module = Module::new();
-    set_query_fns(&mut module, Backend::Live(client));
+    set_query_fns(&mut module, client);
     module
 }
 
-/// Poses the script function `query_range` of the host-module shape on `module`, over one
-/// `backend`. Shared verbatim by [`loki_module`] and `loki_mock_module` so the two expose the
-/// same name, metadata and output forms.
+/// Poses the script function `query_range` of the host-module shape on `module`, bound to `client`.
 #[cfg(feature = "rhai")]
-pub(crate) fn set_query_fns(module: &mut Module, backend: Backend) {
+fn set_query_fns(module: &mut Module, client: QueryClient) {
     let _ = documented(
         FuncRegistration::new("query_range").with_namespace(FnNamespace::Internal),
         QUERY_RANGE_DOC,
@@ -234,52 +211,47 @@ pub(crate) fn set_query_fns(module: &mut Module, backend: Backend) {
               end: Dynamic,
               limit: Dynamic,
               direction: ImmutableString| {
-            query_range_impl(&backend, expr.as_str(), &start, &end, &limit, direction.as_str())
+            query_range_impl(&client, expr.as_str(), &start, &end, &limit, direction.as_str())
         },
     );
 }
 
 #[cfg(feature = "rhai")]
 fn query_range_impl(
-    backend: &Backend,
+    client: &QueryClient,
     expr: &str,
     start: &Dynamic,
     end: &Dynamic,
     limit: &Dynamic,
     direction: &str,
 ) -> RhaiRes<Map> {
-    match backend {
-        Backend::Live(client) => {
-            let start_ms = time_to_ms("start", start)?;
-            let end_ms = time_to_ms("end", end)?;
-            // Contrôles de la face Rhai conservés dans leur ordre et leurs messages (`rhai_err_str`,
-            // sans préfixe) : les tests du module de script les verrouillent.
-            if end_ms < start_ms {
-                return Err(rhai_err_str("query_range: end is before start".to_string()));
-            }
-            let limit = limit.as_int().map_err(|_| {
-                rhai_err_str("query_range: limit must be a positive integer of lines".to_string())
-            })?;
-            if limit < 1 {
-                return Err(rhai_err_str(
-                    "query_range: limit must be a positive integer of lines".to_string(),
-                ));
-            }
-            let direction = match direction {
-                "forward" => Direction::Forward,
-                "backward" => Direction::Backward,
-                other => {
-                    return Err(rhai_err_str(format!(
-                        "query_range: direction {other:?} is not \"forward\" or \"backward\""
-                    )));
-                }
-            };
-            query_range_sync(client, expr, start_ms, end_ms, limit, direction)
-                .map(|r| r.to_rhai_map())
-                .map_err(rhai_err)
-        }
-        Backend::Fixtures(pairs) => fixture_response(pairs, expr),
+    let start_ms = time_to_ms("start", start)?;
+    let end_ms = time_to_ms("end", end)?;
+    // Contrôles de la face Rhai conservés dans leur ordre et leurs messages (`rhai_err_str`,
+    // sans préfixe) : les tests du module de script les verrouillent.
+    if end_ms < start_ms {
+        return Err(rhai_err_str("query_range: end is before start".to_string()));
     }
+    let limit = limit
+        .as_int()
+        .map_err(|_| rhai_err_str("query_range: limit must be a positive integer of lines".to_string()))?;
+    if limit < 1 {
+        return Err(rhai_err_str(
+            "query_range: limit must be a positive integer of lines".to_string(),
+        ));
+    }
+    let direction = match direction {
+        "forward" => Direction::Forward,
+        "backward" => Direction::Backward,
+        other => {
+            return Err(rhai_err_str(format!(
+                "query_range: direction {other:?} is not \"forward\" or \"backward\""
+            )));
+        }
+    };
+    query_range_sync(client, expr, start_ms, end_ms, limit, direction)
+        .map(|r| r.to_rhai_map())
+        .map_err(rhai_err)
 }
 
 /// Range query on the synchronous kernel, shared by the script face and [`LokiClient`]: the
@@ -318,16 +290,6 @@ fn query_range_sync(
     );
     let outcome = client.stream_query(&path, decode_stream)?;
     outcome_to_logs(outcome, cap)
-}
-
-/// Response of the mock backend: the fixture whose expression matches, first entry wins.
-#[cfg(feature = "rhai")]
-fn fixture_response(pairs: &[(String, LogsResult)], expr: &str) -> RhaiRes<Map> {
-    pairs
-        .iter()
-        .find(|(expression, _)| expression == expr)
-        .map(|(_, response)| response.to_rhai_map())
-        .ok_or_else(|| rhai_err_str(format!("loki_mock: no fixture for expression {expr:?}")))
 }
 
 /// A time bound: `i64` UTC milliseconds, or a [`DateTimeHandler`] read through its UTC instant.
@@ -940,57 +902,6 @@ mod tests {
             noms,
             vec!["query_range".to_string()],
             "seule query_range existe dans le module réel"
-        );
-    }
-
-    // ══════════════════════════════════════════════════════════════════════
-    // Scenario « même script sous le vrai module et sous le mock »
-    // ══════════════════════════════════════════════════════════════════════
-
-    #[cfg(feature = "rhai")]
-    #[tokio::test(flavor = "multi_thread")]
-    async fn scenario_meme_script_sous_le_reel_et_le_mock() {
-        set_name();
-        let script =
-            "logs::query_range(\"{app=\\\"x\\\"}\", 1700000000000, 1700000060000, 100, \"backward\")";
-        let server = MockServer::start();
-        server.mock(|when, then| {
-            when.method(GET)
-                .path("/loki/api/v1/query_range")
-                .query_param("query", "{app=\"x\"}");
-            then.status(200).json_body(envelope(vec![log_stream(
-                Some(("app", "x")),
-                &[
-                    ("1700000000000000000", "ligne 1"),
-                    ("1700000001000000000", "ligne 2"),
-                ],
-            )]));
-        });
-        let real = logs_engine(loki_module(client_on(server.port())))
-            .eval::<Dynamic>(script)
-            .expect("sous le module réel");
-        let mut labels = BTreeMap::new();
-        labels.insert("app".to_string(), "x".to_string());
-        let fixture = crate::loki_mock::LokiFixture {
-            expression: "{app=\"x\"}".to_string(),
-            response: LogsResult {
-                streams: vec![LogStream {
-                    labels,
-                    lines: vec![
-                        (1_700_000_000_000, "ligne 1".to_string()),
-                        (1_700_000_001_000, "ligne 2".to_string()),
-                    ],
-                }],
-                truncated: false,
-            },
-        };
-        let mock = logs_engine(crate::loki_mock::loki_mock_module(vec![fixture]))
-            .eval::<Dynamic>(script)
-            .expect("sans modification sous le double");
-        assert_eq!(
-            real.to_string(),
-            mock.to_string(),
-            "le même script rend la même forme sous le réel et sous le double"
         );
     }
 

@@ -18,13 +18,6 @@ pub mod query_client;
 #[cfg_attr(docsrs, doc(cfg(feature = "prometheus")))]
 pub mod prometheus;
 
-/// Fixture-driven test double of the `prometheus` host module: the very script functions of
-/// [`crate::prometheus::prometheus_module`] served from fixtures, no network and no `tokio`
-/// (`src/observability/prometheus.sdd`, `prometheus` + `rhai` only).
-#[cfg(all(feature = "prometheus", feature = "rhai"))]
-#[cfg_attr(docsrs, doc(cfg(all(feature = "prometheus", feature = "rhai"))))]
-pub mod prometheus_mock;
-
 /// Read connector for Loki over the shared [`crate::query_client`] kernel: the async-first
 /// [`crate::loki::LokiClient`], the normalized [`crate::loki::LogsResult`] and — under `rhai`
 /// too — the host module [`crate::loki::loki_module`] the host registers under the name it
@@ -32,10 +25,3 @@ pub mod prometheus_mock;
 #[cfg(feature = "loki")]
 #[cfg_attr(docsrs, doc(cfg(feature = "loki")))]
 pub mod loki;
-
-/// Fixture-driven test double of the `loki` host module: the very script function of
-/// [`crate::loki::loki_module`] served from fixtures, no network and no `tokio`
-/// (`src/observability/loki.sdd`, `loki` + `rhai` only).
-#[cfg(all(feature = "loki", feature = "rhai"))]
-#[cfg_attr(docsrs, doc(cfg(all(feature = "loki", feature = "rhai"))))]
-pub mod loki_mock;

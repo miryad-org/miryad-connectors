@@ -155,30 +155,9 @@ impl PrometheusClient {
 // ── Face script (issue #78) ─────────────────────────────────────────────────
 //
 // Gated `rhai` in its entirety: the kernel above keeps no Rhai type in any of its signatures,
-// `rhai` is what wires the host module and its mock twin (prometheus.sdd, `Must`).
+// `rhai` is what wires the host module (prometheus.sdd, `Must`).
 
-#[cfg(feature = "rhai")]
-/// What a streaming read is served by: the live kernel client, or the fixture table of the mock
-/// (the `prometheus_mock` twin, same module shape and same output forms).
-pub(crate) enum Backend {
-    /// Real connector over the query kernel.
-    Live(QueryClient),
-    /// Fixture table of the mock: (expression → normalized response), no network.
-    Fixtures(std::sync::Arc<Vec<(String, SeriesResult)>>),
-}
-
-#[cfg(feature = "rhai")]
-impl Clone for Backend {
-    fn clone(&self) -> Self {
-        match self {
-            Self::Live(client) => Self::Live(client.clone()),
-            Self::Fixtures(pairs) => Self::Fixtures(std::sync::Arc::clone(pairs)),
-        }
-    }
-}
-
-/// `///` comment and parameter names of `query` (carried under `metadata` only, one source for
-/// the real module and its mock twin).
+/// `///` comment and parameter names of `query` (carried under `metadata` only).
 #[cfg(feature = "rhai")]
 pub(crate) const QUERY_DOC: &[&str] = &[
     "/// Instant query `expr` at `time` (i64 UTC milliseconds or DateTimeHandler), in the",
@@ -188,7 +167,7 @@ pub(crate) const QUERY_DOC: &[&str] = &[
 #[cfg(feature = "rhai")]
 pub(crate) const QUERY_PARAMS: &[&str] = &["expr: string", "time: i64|DateTimeHandler", "map"];
 
-/// `///` comment and parameter names of `query_range` (same single source for both twins).
+/// `///` comment and parameter names of `query_range` (carried under `metadata` only).
 #[cfg(feature = "rhai")]
 pub(crate) const QUERY_RANGE_DOC: &[&str] = &[
     "/// Range query `expr` from `start` to `end` (i64 UTC milliseconds or DateTimeHandler) at",
@@ -212,23 +191,21 @@ pub(crate) const QUERY_RANGE_PARAMS: &[&str] = &[
 #[must_use]
 pub fn prometheus_module(client: QueryClient) -> Module {
     let mut module = Module::new();
-    set_query_fns(&mut module, Backend::Live(client));
+    set_query_fns(&mut module, client);
     module
 }
 
-/// Poses the two script functions of the host-module shape on `module`, over one `backend`.
-/// Shared verbatim by [`prometheus_module`] and `prometheus_mock_module` so the two expose the
-/// same names, metadata and output forms.
+/// Poses the two script functions of the host-module shape on `module`, bound to `client`.
 #[cfg(feature = "rhai")]
-pub(crate) fn set_query_fns(module: &mut Module, backend: Backend) {
-    let query_backend = backend.clone();
+fn set_query_fns(module: &mut Module, client: QueryClient) {
+    let query_client = client.clone();
     let _ = documented(
         FuncRegistration::new("query").with_namespace(FnNamespace::Internal),
         QUERY_DOC,
         QUERY_PARAMS,
     )
     .set_into_module(module, move |expr: ImmutableString, time: Dynamic| {
-        query_impl(&query_backend, expr.as_str(), &time)
+        query_impl(&query_client, expr.as_str(), &time)
     });
     let _ = documented(
         FuncRegistration::new("query_range").with_namespace(FnNamespace::Internal),
@@ -238,48 +215,38 @@ pub(crate) fn set_query_fns(module: &mut Module, backend: Backend) {
     .set_into_module(
         module,
         move |expr: ImmutableString, start: Dynamic, end: Dynamic, step: ImmutableString| {
-            query_range_impl(&backend, expr.as_str(), &start, &end, step.as_str())
+            query_range_impl(&client, expr.as_str(), &start, &end, step.as_str())
         },
     );
 }
 
 #[cfg(feature = "rhai")]
-fn query_impl(backend: &Backend, expr: &str, time: &Dynamic) -> RhaiRes<Map> {
-    match backend {
-        Backend::Live(client) => {
-            let time_ms = time_to_ms("time", time)?;
-            query_sync(client, expr, time_ms)
-                .map(|s| s.to_rhai_map())
-                .map_err(rhai_err)
-        }
-        Backend::Fixtures(pairs) => fixture_response(pairs, expr),
-    }
+fn query_impl(client: &QueryClient, expr: &str, time: &Dynamic) -> RhaiRes<Map> {
+    let time_ms = time_to_ms("time", time)?;
+    query_sync(client, expr, time_ms)
+        .map(|s| s.to_rhai_map())
+        .map_err(rhai_err)
 }
 
 #[cfg(feature = "rhai")]
 fn query_range_impl(
-    backend: &Backend,
+    client: &QueryClient,
     expr: &str,
     start: &Dynamic,
     end: &Dynamic,
     step: &str,
 ) -> RhaiRes<Map> {
-    match backend {
-        Backend::Live(client) => {
-            let start_ms = time_to_ms("start", start)?;
-            let end_ms = time_to_ms("end", end)?;
-            let step = parse_step(step)?;
-            // Contrôle de la face Rhai conservé tel quel : son message (`rhai_err_str`, sans préfixe
-            // « Error: ») est celui que verrouillent les tests du module de script.
-            if end_ms < start_ms {
-                return Err(rhai_err_str("query_range: end is before start".to_string()));
-            }
-            query_range_sync(client, expr, start_ms, end_ms, step)
-                .map(|s| s.to_rhai_map())
-                .map_err(rhai_err)
-        }
-        Backend::Fixtures(pairs) => fixture_response(pairs, expr),
+    let start_ms = time_to_ms("start", start)?;
+    let end_ms = time_to_ms("end", end)?;
+    let step = parse_step(step)?;
+    // Contrôle de la face Rhai conservé tel quel : son message (`rhai_err_str`, sans préfixe
+    // « Error: ») est celui que verrouillent les tests du module de script.
+    if end_ms < start_ms {
+        return Err(rhai_err_str("query_range: end is before start".to_string()));
     }
+    query_range_sync(client, expr, start_ms, end_ms, step)
+        .map(|s| s.to_rhai_map())
+        .map_err(rhai_err)
 }
 
 /// Instant query on the synchronous kernel: the URL, the streamed read and the normalisation.
@@ -317,16 +284,6 @@ fn query_range_sync(
     );
     let outcome = client.stream_query(&path, decode_element)?;
     outcome_to_series(outcome)
-}
-
-/// Response of the mock backend: the fixture whose expression matches, first entry wins.
-#[cfg(feature = "rhai")]
-fn fixture_response(pairs: &[(String, SeriesResult)], expr: &str) -> RhaiRes<Map> {
-    pairs
-        .iter()
-        .find(|(expression, _)| expression == expr)
-        .map(|(_, response)| response.to_rhai_map())
-        .ok_or_else(|| rhai_err_str(format!("prometheus_mock: no fixture for expression {expr:?}")))
 }
 
 /// A time bound: `i64` UTC milliseconds, or a [`DateTimeHandler`] read through its UTC instant.
@@ -740,6 +697,32 @@ mod tests {
             .expect("borne acceptée en DateTimeHandler");
         assert_eq!(as_i64(&out), T0);
         m.assert_calls(1);
+        // Les bornes en DateTimeHandler valent aussi pour une requête de plage au pas « auto »
+        // (start = end : pas minimal 1 s), servie par le serveur local — cette voie était la seule
+        // à être couverte côté script avant ce test.
+        let r = server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/v1/query_range")
+                .query_param("query", "up")
+                .query_param("start", "1700000000")
+                .query_param("end", "1700000000")
+                .query_param("step", "1");
+            then.status(200).json_body(envelope(
+                "matrix",
+                vec![matrix_series(
+                    Some(("instance", "a")),
+                    [("1700000000", "1.0"), ("1700000000", "2.0")],
+                )],
+            ));
+        });
+        let out = engine
+            .eval_with_scope::<Dynamic>(
+                &mut scope,
+                "metrics::query_range(\"up\", h, h, \"auto\").series.len()",
+            )
+            .expect("bornes de plage acceptées en DateTimeHandler");
+        assert_eq!(as_i64(&out), 1, "une série rendue depuis le serveur local");
+        r.assert_calls(1);
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -1088,53 +1071,6 @@ mod tests {
             noms,
             vec!["query".to_string(), "query_range".to_string()],
             "seules query et query_range existent dans le module réel"
-        );
-    }
-
-    // ══════════════════════════════════════════════════════════════════════
-    // Scenario « même script sous le vrai module et sous le mock »
-    // ══════════════════════════════════════════════════════════════════════
-
-    #[cfg(feature = "rhai")]
-    #[tokio::test(flavor = "multi_thread")]
-    async fn scenario_meme_script_sous_le_reel_et_le_mock() {
-        set_name();
-        let script = "metrics::query_range(\"x\", 1700000000000, 1700000060000, \"1m\")";
-        let server = MockServer::start();
-        server.mock(|when, then| {
-            when.method(GET)
-                .path("/api/v1/query_range")
-                .query_param("query", "x");
-            then.status(200).json_body(envelope(
-                "matrix",
-                vec![matrix_series(
-                    Some(("instance", "a")),
-                    [("1700000000", "1.0"), ("1700000060", "2.0")],
-                )],
-            ));
-        });
-        let real = metrics_engine(prometheus_module(client_on(server.port())))
-            .eval::<Dynamic>(script)
-            .expect("sous le module réel");
-        let mut labels = BTreeMap::new();
-        labels.insert("instance".to_string(), "a".to_string());
-        let fixture = crate::prometheus_mock::PrometheusFixture {
-            expression: "x".to_string(),
-            response: SeriesResult {
-                series: vec![Series {
-                    labels,
-                    points: vec![(1_700_000_000_000, Some(1.0)), (1_700_000_060_000, Some(2.0))],
-                }],
-                truncated: false,
-            },
-        };
-        let mock = metrics_engine(crate::prometheus_mock::prometheus_mock_module(vec![fixture]))
-            .eval::<Dynamic>(script)
-            .expect("sans modification sous le double");
-        assert_eq!(
-            real.to_string(),
-            mock.to_string(),
-            "le même script rend la même forme sous le réel et sous le double"
         );
     }
 

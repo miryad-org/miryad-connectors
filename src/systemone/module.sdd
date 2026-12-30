@@ -1,0 +1,77 @@
+Spec: module — face Rhai de `systemone`
+
+Purpose:
+  Module d'hôte Rhai sur @SystemOneClient. L'hôte fixe endpoint, clé et
+    modèle ; le script pose des questions typées sur un `state` commun et lit les réponses (DSD
+    `miryad-connectors/systemone` `FR-3`).
+
+Owns:
+  ./module.rs
+
+References:
+  ./client.sdd, ./error.sdd
+  /src/script.sdd
+  /src/observability/prometheus.sdd — précédent de module d'hôte
+  /dsd/miryad-connectors/systemone.md
+
+Can modify:
+  /Cargo.toml, /Cargo.lock — `rhai` active aussi `vynil-core` (`rhai`, `rt`) et la feature `serde` de `rhai`
+  /src/lib.rs — compilation de `script`
+
+Must:
+  Compiler sous `all(feature = "systemone", feature = "rhai")`, avec `cfg_attr(docsrs, doc(cfg(..)))`.
+  `pub fn systemone_module(client: SystemOneClient, model: impl Into<String>) -> rhai::Module` : l'hôte choisit le nom
+    d'inscription. Aucun enregistreur global.
+  Fonctions offertes au script :
+    `ask(state, questions)` : `state` est une chaîne, une map ou un tableau ; `questions` une map non vide dont chaque
+      valeur est une map. Rend la map des réponses, indexée par identifiant de question.
+    `noul(instructions)`, `noul(instructions, criteria)` → `#{type: "noul", instructions, criteria?}`.
+    `choice(criteria)`, `choice(criteria, instructions)` → `#{type: "choice", criteria, instructions?}` ; `criteria` map.
+    `score(criteria)`, `score(criteria, instructions)` → `#{type: "score", criteria, instructions?}` ; `criteria`
+      tableau.
+    Les constructeurs ne font aucun appel ; une map écrite à la main par le script est acceptée par `ask`.
+  `ask` envoie `model`, `state` et `questions` tels quels, par `vynil_core::rt::block_on`.
+  Toute erreur est une erreur de script, avec sa chaîne `source()` (/src/script.sdd), jamais une panique.
+  Sous `metadata`, les fonctions portent commentaire et noms de paramètres.
+
+Must not:
+  Offrir au script la lecture ou le choix de l'URL, de la clé ou du modèle.
+  Valider ou réinterpréter `instructions`, `criteria` ou les réponses : l'API en décide.
+
+Tasks:
+  [x] Module, avec `metadata`.
+    Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe).
+
+Done when:
+  Chaque `Scenario` est un test vert sous `systemone,rhai`, la batterie de /tooling.sdd passe.
+
+Scenario: un appel porte plusieurs questions sur le même state
+  Given un serveur local et un module au modèle `m`
+  When le script appelle `ask` avec un `state` map et les questions `noul`, `choice`, `score` issues des constructeurs
+  Then le serveur reçoit une seule requête, au corps `{model: "m", state, questions}` attendu, et le script lit
+    `r.<id>.noul`, `r.<id>.choice`, `r.<id>.score`
+
+Scenario: les constructeurs ne font aucun appel
+  Given un module pointant un port fermé
+  When le script appelle `noul`, `choice` et `score`
+  Then il obtient les trois maps sans erreur
+
+Scenario: questions invalides refusées avant l'appel
+  Given un serveur local qui compte les requêtes
+  When le script appelle `ask` avec `#{}`, puis avec `#{a: 1}`
+  Then chaque appel échoue et aucune requête n'est partie
+
+Scenario: une erreur du client arrive sans secret
+  Given un module dont la `base_url` à identifiants pointe un port fermé
+  When le script appelle `ask`
+  Then l'erreur porte `MRD-SYSTEMONE-002` et ne contient ni le mot de passe ni l'hôte
+
+Scenario: deux appels successifs hors runtime
+  Given un script exécuté hors de tout runtime tokio
+  When il appelle `ask` deux fois
+  Then les deux appels réussissent
+
+Scenario: sans rhai, la face n'existe pas
+  Given la feature `systemone` seule
+  When `cargo tree --no-default-features --features systemone -e normal -i rhai` est lancé
+  Then la sortie standard est vide

@@ -1,0 +1,110 @@
+Spec: client — @StableDiffusionClient, `/v1/images/generations` et `/v1/images/edits`
+
+Purpose:
+  Client HTTP typé des deux routes, avec les plafonds de l'hôte.
+
+Owns:
+  ./client.rs
+
+Can modify:
+  /tests/stablediffusion_client.rs — serveur HTTP local, aucun réseau externe
+
+References:
+  ./error.sdd
+  /src/redact.sdd
+  /dsd/miryad-connectors/stablediffusion.md
+
+Must:
+  `StableDiffusionConfig` — champs `pub` : `base_url` (sans `/v1/...`), `api_key: Option<String>`,
+    `model: Option<String>`, `timeout_secs: u64`, `max_n: u32`, `max_side: u32`, `max_steps: u32`,
+    `max_input_bytes: usize`, `max_response_bytes: usize`. `new(base_url)` : sans clé ni modèle, `300`, `4`, `2048`,
+    `50`, 20 Mio, 64 Mio. `Debug` manuel : clé `<redacted>`, URL par `display_url`.
+  `ImageParams` — `prompt: String` et, optionnels : `n: u32`, `size: (u32, u32)`, `output_format: ImageFormat`
+    (`Png`, `Jpeg`, `Webp`), `seed: i64`, `steps: u32`, `negative_prompt: String`, `cfg: f64`. `new(prompt)`.
+  `ImageResponse` — `images: Vec<Vec<u8>>` (octets décodés de `data[].b64_json`), `output_format: ImageFormat` demandé
+    (`Png` par défaut).
+  `Debug` manuel pour `ImageParams` et `ImageResponse` : `prompt` et `negative_prompt` réduits à leur longueur en
+    octets, `images` à leur nombre et leurs tailles ; les autres champs tels quels.
+  `StableDiffusionClient::new(config)` : mêmes règles de validation que `SystemOneClient::new`
+    (/src/systemone/client.sdd) ; redirections non suivies ; identifiants de `base_url` et clé comme lui.
+  `async fn generate(&self, params: &ImageParams) -> Result<ImageResponse, StableDiffusionError>` : `POST` JSON
+    `{prompt, n?, size?: "LxH", output_format?, model?}`.
+  `async fn edit(&self, params, images: &[Vec<u8>], mask: Option<&[u8]>)` : `POST` `multipart/form-data`, mêmes champs en
+    texte, une partie `image[]` par image, `mask` si fourni.
+  Si `seed`, `steps`, `negative_prompt` ou `cfg` est présent, le `prompt` envoyé est suivi d'un bloc
+    `<sd_cpp_extra_args>{..}</sd_cpp_extra_args>` sur une ligne : `seed`, `negative_prompt`,
+    `sample_params.sample_steps`, `sample_params.guidance.txt_cfg`, les seuls champs fournis. Sinon le prompt est
+    inchangé.
+  Refuser en `InvalidRequest`, avant tout envoi : prompt vide ; `sd_cpp_extra_args` dans `prompt` ou `negative_prompt` ;
+    `n` nul ou `> max_n` ; côté nul ou `> max_side` ; `steps` nul ou `> max_steps` ; `cfg` non fini ; `edit` sans
+    image ou en `Webp` ; images et masque dépassant ensemble `max_input_bytes`.
+  Corps de réponse lu au plus jusqu'à `max_response_bytes`, au-delà `InvalidResponse`. `data` vide, `b64_json` absent
+    ou illisible → `InvalidResponse`. Plus d'images que demandé → `InvalidResponse`.
+  Le message d'un `InvalidResponse` ne recopie rien du corps reçu (ni extrait, ni message `serde`).
+  Une erreur `Config` ne recopie rien de `base_url`, schéma compris.
+  Statut non `2xx` → `Status`, corps tronqué à 512 caractères ; réseau → `Transport`, URL retirée.
+
+Must not:
+  Réessayer, mettre en cache, journaliser un prompt ou des octets d'image.
+
+Forbids:
+  `rhai::*` dans ./client.rs
+
+Tasks:
+  [x] Configuration, paramètres, refus avant envoi et `generate`.
+    Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe).
+  [x] `edit` en multipart.
+    Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe).
+
+Done when:
+  Les `Scenario` ont chacun un test vert sous `stablediffusion` et `--all-features`.
+
+Scenario: generate envoie le JSON attendu et rend les octets
+  Given un serveur local répondant une image en `b64_json`
+  When `generate` est appelé avec `prompt`, `n = 1`, `size = (512, 512)`
+  Then le corps reçu est `{"prompt":..,"n":1,"size":"512x512"}` et les octets rendus sont ceux de l'image
+
+Scenario: les réglages deviennent un bloc unique
+  Given `seed = 7`, `steps = 20`
+  When `generate` est appelé
+  Then le `prompt` reçu finit par un seul bloc portant `seed` et `sample_params.sample_steps`, sans autre clé
+
+Scenario: un bloc écrit à la main est refusé
+  Given un `prompt`, puis un `negative_prompt`, contenant `sd_cpp_extra_args`
+  When `generate` est appelé
+  Then `InvalidRequest` et aucune requête partie
+
+Scenario: les plafonds sont des refus
+  Given `n`, un côté, `steps`, puis des images au-delà de leur plafond
+  When l'appel est fait
+  Then chacun rend `InvalidRequest` et aucune requête n'est partie
+
+Scenario: edit envoie un formulaire multipart
+  Given deux images et un masque
+  When `edit` est appelé
+  Then le serveur reçoit deux parties `image[]`, une `mask` et le champ `prompt`
+
+Scenario: les réponses hors contrat sont refusées
+  Given `data` vide, un `b64_json` illisible, puis un corps au-delà de `max_response_bytes`
+  When `generate` est appelé
+  Then chaque résultat est `InvalidResponse`
+
+Scenario: une réponse mal formée n'est jamais recopiée
+  Given des réponses `200` `{"data":"SENTINELLE"}` puis `{"data":["SENTINELLE"]}`
+  When `generate` est appelé
+  Then chaque résultat est `InvalidResponse` et ni son message ni son `Debug` ne contiennent `SENTINELLE`
+
+Scenario: un schéma refusé n'est pas recopié
+  Given `base_url = "admintoken:pw@hote"`
+  When `StableDiffusionClient::new` est appelé
+  Then le résultat est `Config` et son message ne contient pas `admintoken`
+
+Scenario: Debug ne déverse ni prompt ni image
+  Given des `ImageParams` au `prompt` et `negative_prompt` sentinelles et une `ImageResponse` aux octets reconnaissables
+  When chacun est formaté par `Debug`
+  Then ni les textes ni les octets n'apparaissent, et les longueurs y sont
+
+Scenario: erreurs de statut et secrets
+  Given un serveur répondant `400 {"error":".."}`, puis un port fermé avec une `base_url` à identifiants et une clé
+  When `generate` est appelé
+  Then `Status` porte le corps, `Transport` et le `Debug` ne contiennent ni mot de passe ni clé

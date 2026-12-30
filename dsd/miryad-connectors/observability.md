@@ -7,7 +7,8 @@ Migrer les deux connecteurs de lecture de `vynil-core` et leur noyau commun `que
 ## Scope
 
 Le contrat de `vynil-core` `src/query_client.sdd`, `prometheus.sdd` et `loki.sdd` : clients configurés par l'hôte,
-lectures bornées, doubles.
+lectures bornées. Les doubles de l'origine ne sont pas repris : ces connecteurs n'entrent pas dans les chaînes de test
+de `vynil` (user instruction, 2026-12-30).
 
 ## Requirements
 

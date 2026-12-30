@@ -16,7 +16,8 @@ References:
   `vynil-core` 0.11.0 — `src/engine.rs` (`documented`), `error_chain`
 
 Must:
-  Compiler sous `rhai` avec au moins un client, sans rien exporter de la crate.
+  Compiler sous `rhai` avec au moins un client (`systemone` et `stablediffusion` compris), sans rien exporter de la
+    crate.
   Sous `metadata`, `documented` pose commentaires et noms de paramètres ; sans elle, l'inscription est identique.
 
 Must not:

@@ -24,6 +24,8 @@ Must:
   Portes désignées de `feeds` : `cargo test --no-default-features --features feeds` et `--features feeds,rhai`.
   Portes désignées des connecteurs, sous `--no-default-features` : `--features prometheus`, `prometheus,rhai`, `loki` et
     `loki,rhai`.
+  Portes désignées de `systemone` et `stablediffusion`, sous `--no-default-features` : `--features systemone`,
+    `systemone,rhai`, `stablediffusion` et `stablediffusion,rhai`.
   Prouver, pour chaque client, que sa feature seule ne tire pas `rhai` : `cargo tree --no-default-features
     --features <client> -e normal -i rhai` rend une sortie standard vide (DSD `miryad-connectors` `NFR-1`).
 

@@ -1,0 +1,29 @@
+Spec: redact — forme affichable d'une URL d'hôte
+
+Purpose:
+  Une seule fonction pour rendre une `base_url` sans secret dans un `Debug` ou une trace (DSD `miryad-connectors`
+    `NFR-3`), partagée par les clients `systemone` et `stablediffusion`.
+
+Owns:
+  ./redact.rs
+
+Can modify:
+  ./lib.rs — déclaration privée du module
+
+Must:
+  `pub(crate) fn display_url(url: &str) -> String` : l'URL sans identifiants, sans query ni fragment ; une chaîne qui ne
+    se lit pas comme URL `http`/`https` à hôte rend `<unreadable base_url>`.
+  Compiler sous `any(feature = "systemone", feature = "stablediffusion")`.
+
+Must not:
+  Modifier le comportement de `query_client`, qui garde sa propre redaction.
+
+Scenario: les identifiants et la query disparaissent
+  Given `https://u:p@hote:8443/api?token=t#f`
+  When `display_url` est appelé
+  Then le résultat est `https://hote:8443/api`
+
+Scenario: une URL illisible n'est jamais recopiée
+  Given `u:p@hote`, puis `pas une url`
+  When `display_url` est appelé
+  Then chaque résultat est `<unreadable base_url>`

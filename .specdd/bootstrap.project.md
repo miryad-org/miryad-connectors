@@ -16,7 +16,7 @@ l'architecture — le point n'est pas implémenté. Pendant un cycle, ni `Must`,
 ## Une spec par fichier source
 
 - `src/foo.rs` ↔ `src/foo.sdd`, décrivant tout le comportement observable.
-- Un client et son double (`foo.rs` + `foo_mock.rs`) partagent une spec : un seul contrat.
+- La crate ne porte aucun double (mock) de ses clients.
 - Un fichier de `tests/` a un seul propriétaire, la spec du contrat qu'il exerce.
 
 ## Portage d'un client existant

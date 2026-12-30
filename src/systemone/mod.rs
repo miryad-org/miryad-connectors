@@ -7,9 +7,16 @@
 pub mod client;
 /// Taxonomie d'erreur `MRD-SYSTEMONE-NNN`.
 pub mod error;
+/// Face Rhai de l'hôte (`module.sdd`) : `systemone_module`, le module que l'hôte enregistre
+/// sous le nom de son choix.
+#[cfg(all(feature = "systemone", feature = "rhai"))]
+mod module;
 
 pub use client::{SystemOneClient, SystemOneConfig, SystemOneRequest, SystemOneResponse};
 pub use error::SystemOneError;
+#[cfg(all(feature = "systemone", feature = "rhai"))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "systemone", feature = "rhai"))))]
+pub use module::systemone_module;
 
 #[cfg(test)]
 mod tests {

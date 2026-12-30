@@ -21,7 +21,8 @@ Can modify:
   /src/lib.rs — la déclaration du module
 
 References:
-  ./error.sdd, ./client.sdd — les deux enfants
+  ./error.sdd, ./client.sdd — le client
+  ./module.sdd — la face Rhai
   /src/lib.sdd
   /dsd/miryad-connectors/systemone.md
   issue kydah/kydah-ai-proxy#111 — endpoint proxy et capability `decision`, hors de ce dépôt
@@ -29,7 +30,7 @@ References:
 Must:
   `mod.rs` déclare `pub mod error;` et `pub mod client;` et ré-exporte à plat, `pub use`, exactement :
     `client::{SystemOneClient, SystemOneConfig, SystemOneRequest, SystemOneResponse}` et
-    `error::SystemOneError`. Chemins consommés : `miryad_connectors::systemone::SystemOneClient`.
+    `error::SystemOneError` ; sous `rhai` en plus, `module::systemone_module`. Chemins consommés : `miryad_connectors::systemone::SystemOneClient`.
   Compiler sous `#[cfg(feature = "systemone")]` posé dans `/src/lib.rs`, pas dans `mod.rs`.
   Documenter dans le bloc `//!` : la promesse du module, qu'il ne monte aucune route, qu'il n'ouvre
     aucun état (le client est sans état hors son pool HTTP), et le renvoi vers `dsd/miryad-connectors/systemone.md`.
@@ -37,7 +38,7 @@ Must:
     (`default-features = false`, `rustls-tls`, `json`), `serde`, `serde_json`, `thiserror` et `tracing`, toutes optionnelles.
 
 Must not:
-  Dépendre de `vynil-core`, de `rhai` ou d'`axum` (`axum` n'est permis qu'en dev-dependency du test d'intégration).
+  Dépendre, sous `systemone` sans `rhai`, de `vynil-core` ou de `rhai` ; dépendre d'`axum` (`axum` n'est permis qu'en dev-dependency du test d'intégration).
   Interpréter la réponse au-delà de sa forme JSON : le client est transparent, comme le proxy.
 
 Depends on:

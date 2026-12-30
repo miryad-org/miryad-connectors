@@ -1,8 +1,7 @@
 Spec: prometheus — lecture d’une API compatible Prometheus
 
 Purpose:
-  Contrat groupé de ./prometheus.rs et ./prometheus_mock.rs (règle source+mock d'un seul contrat,
-    ./.specdd/bootstrap.project.md ; issue vynil-org/vynil-core#57) : connecteur en LECTURE vers
+  Contrat de ./prometheus.rs (issue vynil-org/vynil-core#57) : connecteur en LECTURE vers
     une API compatible Prometheus (Prometheus, Mimir, Thanos, VictoriaMetrics), construit sur le
     noyau ./query_client.sdd (client configuré par l'hôte, lecture en flux bornée, erreurs typées).
     Il expose à Rhai un MODULE D'HÔTE nommé : l'hôte bâtit un @crate::query_client::QueryClient,
@@ -12,12 +11,10 @@ Purpose:
     @crate::prometheus::PrometheusClient, `async fn`, même noyau, même forme de sortie ; le module de script
     n'en est qu'une projection synchrone. Il ne voit ni jeton, ni URL, ni autre tenant. La
     sortie est normalisée à la forme du type `timeseries` du moteur de widgets de vanyline, par
-    conception et sans dépendance entre les deux. Le groupe inclut le double
-    @crate::prometheus_mock, qui sert les mêmes fonctions depuis des fixtures.
+    conception et sans dépendance entre les deux. Aucun double : celui de l'origine n'est pas repris.
 
 Owns:
   ./prometheus.rs
-  ./prometheus_mock.rs
 
 References:
   ./query_client.sdd — noyau partagé : config, plafonds, flux, erreurs, identité, redaction.
@@ -36,13 +33,12 @@ Must:
     `QueryError::X`. Les renvois à `../vyvil-core.sdd`, `./docs/` et aux issues sont ceux du dépôt d'origine.
   Erreurs : @crate::query_client::QueryError, `Cancelled` et `Other` compris. En script, l'erreur arrive avec sa chaîne
     `source()` complète (`vynil_core::error_chain`).
-  `prometheus` seule ne tire ni `rhai` ni l'autre connecteur ; `prometheus_module` et `prometheus_mock` demandent `prometheus` + `rhai`.
+  `prometheus` seule ne tire ni `rhai` ni l'autre connecteur ; `prometheus_module` demande `prometheus` + `rhai`.
   Séparer noyau et face script (issue #78) : sous `prometheus` seule, le noyau Rust compile, se teste et
-    `cargo tree -i rhai` ne trouve pas `rhai` ; n'existent que sous `prometheus` + `rhai` : `prometheus_module`, les conversions `to_rhai_map` et tout ./prometheus_mock.rs. Avec `rhai`,
+    `cargo tree -i rhai` ne trouve pas `rhai` ; n'existent que sous `prometheus` + `rhai` : `prometheus_module`, les conversions `to_rhai_map`. Avec `rhai`,
     chemins, signatures et comportement sont inchangés.
   N'exister que sous la feature `prometheus` (`prometheus = ["query_client"]`, qui implique donc
-    `http` et `rt`, pas `rhai` ; hors `default`), avec @cfg_attr docsrs, les deux modules publics
-    (`prometheus_mock` sous `prometheus` + `rhai` seulement).
+    `http` et `rt`, pas `rhai` ; hors `default`), avec @cfg_attr docsrs, le module public.
   Exposer deux fonctions de script, par un module d'hôte et lui seul (AUCUN enregistreur global
     `prometheus_rhai_register` : un client est lié à une instance configurée, sans type de handle
     côté script ; exception motivée à la règle des jumeaux de ../vyvil-core.sdd) :
@@ -64,10 +60,6 @@ Must:
   Tenir `truncated` pour la seule voie de lecture du dépassement de plafond (séries, points, octets,
     cf. ./query_client.sdd) : `false` quand le résultat est complet, `true` quand il est tronqué,
     jamais de troncature silencieuse.
-  Servir le double @crate::prometheus_mock::prometheus_mock_module(fixtures) : mêmes noms de fonctions
-    que le réel (`query`, `query_range`), mêmes formes de sortie, réponses issues de fixtures, sans
-    réseau ni @tokio, pour qu'un même script s'exécute sous le vrai module et sous le double
-    (critère de ../vyvil-core.sdd). Le double ne voit pas non plus de configuration.
 
 Must not:
   Offrir au script la moindre lecture de la configuration, ni écriture (règles, push), ni liste de
@@ -85,13 +77,10 @@ Exposes:
     `new(client)`, `async fn query(&self, expr, time_ms: i64)` et `async fn query_range(&self, expr, start_ms,
     end_ms: i64, step: Option<Duration>)` (`None` = pas automatique) rendant @crate::prometheus::SeriesResult ;
     plage inversée → @variant-Error::Other sans requête ; ne tourne pas sous `current_thread` (erreur explicite).
-  @crate::prometheus::prometheus_module — `#[must_use] pub fn(client: QueryClient) -> @rhai::Module` (`prometheus` + `rhai`,
-    comme le mock ci-dessous).
+  @crate::prometheus::prometheus_module — `#[must_use] pub fn(client: QueryClient) -> @rhai::Module` (`prometheus` + `rhai`).
   @crate::prometheus::SeriesResult — `pub struct { series: Vec<Series>, truncated: bool }`
     (`Series { labels, points }`), convertible en @rhai::Map et sérialisable : forme normalisée pour les
     consommateurs Rust.
-  @crate::prometheus_mock::prometheus_mock_module — `pub fn(fixtures: Vec<PrometheusFixture>) ->
-    @rhai::Module` ; `PrometheusFixture` associe une expression et une réponse normalisée.
 
 Accepts:
   `query(expr: string, time: i64 | DateTimeHandler)` ;
@@ -114,6 +103,8 @@ Tasks:
     1. copier `src/prometheus.rs` et `src/prometheus_mock.rs` à l'identique (`git show`, jamais retapés) ;
     2. adapter le strict nécessaire pour compiler, tests repris verts ;
     3. mettre au niveau du harnais clippy sans changer le comportement.
+    Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe).
+  [x] Retirer le double (`prometheus_mock`) et ses tests.
     Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe).
 
 Scenario: requête instantanée et requête de plage nominales
@@ -148,14 +139,9 @@ Scenario: tenant et jeton non exposés
   Then la requête porte `X-Scope-OrgID` et `Authorization` côté réseau, et rien de cela n'est
     atteignable ni visible depuis le script
 
-Scenario: même script sous le vrai module et sous le mock
-  Given un script `metrics::query_range("x", s, e, "1m")`
-  When il tourne sous `prometheus_module` puis sous `prometheus_mock_module`
-  Then il s'exécute sans modification et rend la même forme de sortie
-
 Scenario: sans la feature prometheus, rien n'existe
   Given une compilation sans `prometheus`
-  Then ni @crate::prometheus ni @crate::prometheus_mock n'existent
+  Then @crate::prometheus n'existe pas
 
 Scenario: fonctions documentées sous metadata (prometheus)
   Given la feature `metadata` active
