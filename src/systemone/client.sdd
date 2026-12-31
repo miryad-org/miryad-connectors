@@ -47,7 +47,8 @@ Must:
     (lecture du corps échouée → `body` vide, jamais une erreur de plus) ; le corps d'une réponse `2xx` est lu par
     morceaux et borné à 4 Mio (4 194 304 octets) : au-delà, `InvalidResponse("réponse trop volumineuse")`, message
     fixe (audit 5b de `miryad-core`, reporté en 0.1.1) ; réponse `2xx` non
-    désérialisable en @SystemOneResponse → `InvalidResponse(<message serde>)` ; échec réseau ou délai →
+    désérialisable en @SystemOneResponse → `InvalidResponse("réponse JSON invalide (ligne <l>, colonne <c>)")`, sans le
+    message de serde : il recopie des valeurs du corps distant (0.1.1) ; échec réseau ou délai →
     `Transport`, l'URL retirée de l'erreur (`reqwest::Error::without_url`). Aucune nouvelle tentative interne : la politique de retry appartient à l'appelant
     (il rejoue sur `retryable()`).
   `ask` ne valide pas `questions` (la validation `422` est faite par l'API) et ne modifie jamais la requête.
@@ -121,6 +122,12 @@ Scenario: une réponse 2xx illisible est InvalidResponse
   Given un serveur qui répond `200` avec `{"answers": 3}`
   When `ask` est appelé
   Then le résultat est @Err(SystemOneError::InvalidResponse(_)), `retryable() == false`
+
+Scenario: une réponse illisible ne recopie pas le corps
+  Given un serveur qui répond `200` `{"model":"m","answers":"SECRET-DU-SERVEUR"}`
+  When `ask` est appelé
+  Then le résultat est `InvalidResponse` dont le message donne la ligne et la colonne, et ni son `Display` ni son `Debug`
+    ne contiennent `SECRET-DU-SERVEUR`
 
 Scenario: un corps de succès trop gros est refusé
   Given un serveur qui répond `200` avec un corps de 5 Mio
