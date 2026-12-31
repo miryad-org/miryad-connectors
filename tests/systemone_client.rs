@@ -282,6 +282,43 @@ async fn reponse_2xx_illisible_est_invalid_response() {
     assert!(!err.retryable());
 }
 
+/// Scenario « un corps de succès trop gros est refusé » (`client.sdd`, audit 5b) : un `200`
+/// portant 5 Mio doit donner `InvalidResponse("réponse trop volumineuse")`, message fixe,
+/// sans aucun octet du corps recopié.
+#[tokio::test]
+async fn corps_de_succes_trop_gros_est_refuse() {
+    let big: &'static [u8] = Box::leak(vec![b'x'; 5 * 1024 * 1024].into_boxed_slice());
+    let router = Router::new().route(
+        "/v1/systemone",
+        post(move || async move {
+            (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "application/json")],
+                big.to_vec(),
+            )
+                .into_response()
+        }),
+    );
+    let base = spawn(router).await;
+    let client = client_for(&base, Some("k"), 30);
+
+    let err = client
+        .ask(&sample_request())
+        .await
+        .expect_err("un corps de 5 Mio doit être refusé");
+
+    match &err {
+        SystemOneError::InvalidResponse(message) => {
+            assert_eq!(message, "réponse trop volumineuse");
+            assert!(
+                !message.contains('x'),
+                "octets du corps recopiés dans le message : {message}"
+            );
+        }
+        other => panic!("InvalidResponse attendu, reçu {other:?}"),
+    }
+}
+
 /// Scenario « une redirection n'est pas suivie » : `307` vers un second listener local ; aucune
 /// requête ne doit arriver sur ce second listener.
 #[tokio::test]

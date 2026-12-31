@@ -4,6 +4,17 @@ Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). API instable av
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-31
+
+### Sécurité
+
+- `systemone` : le corps d'une réponse d'erreur distante n'apparaît plus dans le `Display` de
+  `SystemOneError::Status` ; son `Debug`, écrit à la main, le rend `<redacted>` (`status` rendu),
+  le champ `body` restant lisible par accès direct (audits 7a et 7c de `miryad-core`, reportés).
+- `systemone` : le corps d'une réponse `2xx` est lu par morceaux et borné à 4 Mio (4 194 304
+  octets) ; au-delà, `InvalidResponse("réponse trop volumineuse")` à message fixe, sans aucun
+  octet du corps recopié (audit 5b de `miryad-core`, reporté).
+
 ## [0.1.0] - 2026-12-31
 
 ### Ajouté

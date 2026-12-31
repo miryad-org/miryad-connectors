@@ -1,13 +1,17 @@
 //! Taxonomie d'erreur du client System One : configuration, transport, statut HTTP rejeté,
 //! réponse invalide, sous codes `MRD-SYSTEMONE-NNN`. Compile seulement sous la feature `systemone`.
 
+use std::fmt;
+
 use thiserror::Error;
 
 /// Erreur du client `systemone`. Seul `client.rs` construit ces variantes.
 ///
-/// `reqwest::Error` embarqué interdit `Clone` et `PartialEq` : le type ne dérive que `Debug`
-/// et `Error`. Pas de `From<reqwest::Error>` : le client choisit explicitement la variante.
-#[derive(Debug, Error)]
+/// `reqwest::Error` embarqué interdit `Clone` et `PartialEq` : le type ne dérive que `Error`.
+/// `Debug` est écrit à la main (`error.sdd`, audits 7a et 7c) : le corps d'une réponse distante
+/// y est rendu `<redacted>`. Pas de `From<reqwest::Error>` : le client choisit explicitement la
+/// variante.
+#[derive(Error)]
 pub enum SystemOneError {
     /// `MRD-SYSTEMONE-001` — `Config` : `base_url`, `timeout_secs` ou schéma refusés à la
     /// construction du client.
@@ -16,9 +20,10 @@ pub enum SystemOneError {
     /// `MRD-SYSTEMONE-002` — `Transport` : échec réseau ou délai dépassé pendant `ask`.
     #[error("MRD-SYSTEMONE-002: transport error: {0}")]
     Transport(reqwest::Error),
-    /// `MRD-SYSTEMONE-003` — `Status` : réponse hors `2xx`. `body` est tronqué à 512 caractères
-    /// par le client à la construction, jamais par cette erreur.
-    #[error("MRD-SYSTEMONE-003: system one rejected request (status {status}): {body}")]
+    /// `MRD-SYSTEMONE-003` — `Status` : réponse hors `2xx`. Le corps distant n'apparaît jamais
+    /// dans le message ; `body` est tronqué à 512 caractères par le client à la construction,
+    /// jamais par cette erreur.
+    #[error("MRD-SYSTEMONE-003: system one rejected request (status {status})")]
     Status {
         /// Code numérique observé sur la réponse.
         status: u16,
@@ -29,6 +34,23 @@ pub enum SystemOneError {
     /// `SystemOneResponse`, ou corps illisible.
     #[error("MRD-SYSTEMONE-004: invalid response: {0}")]
     InvalidResponse(String),
+}
+
+/// `Debug` écrit à la main (`error.sdd`) : `Status` rend son `body` sous la forme
+/// `<redacted>` (`status` rendu) ; les autres variantes gardent leur rendu habituel.
+impl fmt::Debug for SystemOneError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Config(message) => f.debug_tuple("Config").field(message).finish(),
+            Self::Transport(err) => f.debug_tuple("Transport").field(err).finish(),
+            Self::Status { status, .. } => f
+                .debug_struct("Status")
+                .field("status", status)
+                .field("body", &"<redacted>")
+                .finish(),
+            Self::InvalidResponse(message) => f.debug_tuple("InvalidResponse").field(message).finish(),
+        }
+    }
 }
 
 impl SystemOneError {
@@ -70,7 +92,7 @@ mod tests {
                     status: 422,
                     body: "boom".to_string(),
                 },
-                "MRD-SYSTEMONE-003: system one rejected request (status 422): boom",
+                "MRD-SYSTEMONE-003: system one rejected request (status 422)",
             ),
             (
                 SystemOneError::InvalidResponse("y".to_string()),
@@ -99,6 +121,39 @@ mod tests {
         }
         for code in [401, 422, 404] {
             assert!(!status(code).retryable(), "{code} ne doit pas être retryable");
+        }
+    }
+
+    /// Scenario « le corps distant n'apparaît ni dans le message ni dans Debug » (`error.sdd`,
+    /// audits 7a et 7c) : `Display` omet le corps, `Debug` écrit à la main le rend
+    /// `<redacted>` (`status` rendu), le champ `body` reste lisible par accès direct.
+    #[test]
+    fn corps_distant_n_apparait_ni_dans_le_message_ni_dans_debug() {
+        let err = SystemOneError::Status {
+            status: 400,
+            body: "secret-du-serveur".to_string(),
+        };
+        let display = err.to_string();
+        assert_eq!(
+            display,
+            "MRD-SYSTEMONE-003: system one rejected request (status 400)"
+        );
+        assert!(
+            !display.contains("secret-du-serveur"),
+            "fuite du corps dans Display : {display}"
+        );
+        let debug = format!("{err:?}");
+        assert!(
+            !debug.contains("secret-du-serveur"),
+            "fuite du corps dans Debug : {debug}"
+        );
+        assert!(debug.contains("<redacted>"), "marqueur absent : {debug}");
+        assert!(debug.contains("400"), "statut absent du Debug : {debug}");
+        match &err {
+            SystemOneError::Status { body, .. } => {
+                assert_eq!(body, "secret-du-serveur", "corps illisible par accès direct");
+            }
+            other => panic!("Status attendu, reçu {other:?}"),
         }
     }
 

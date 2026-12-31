@@ -18,6 +18,9 @@ const ERROR_BODY_MAX_CHARS: usize = 512;
 /// Octets lus au plus pour un corps d'erreur : 4 octets au plus par caractère, donc 512
 /// caractères sont toujours atteints avant cette borne quand le corps est assez long.
 const ERROR_BODY_PROBE_BYTES: usize = ERROR_BODY_MAX_CHARS * 4;
+/// Octets lus au plus pour le corps d'une réponse `2xx`, par morceaux (`client.sdd`, audit 5b) :
+/// 4 Mio ; au-delà, `InvalidResponse` à message fixe, sans recopier le corps.
+const SUCCESS_BODY_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 /// Configuration du client. Ni `api_key` ni les identifiants de `base_url` n'apparaissent dans
 /// `Debug` (`client.sdd`).
@@ -137,7 +140,8 @@ impl SystemOneClient {
     /// # Errors
     ///
     /// `Transport` pour un échec réseau ou un délai dépassé, `Status` pour un statut hors
-    /// `2xx` (corps tronqué à 512 caractères), `InvalidResponse` pour un `2xx` non décodable.
+    /// `2xx` (corps tronqué à 512 caractères), `InvalidResponse` pour un `2xx` non décodable
+    /// ou dont le corps dépasse 4 Mio (message fixe).
     pub async fn ask(&self, request: &SystemOneRequest) -> Result<SystemOneResponse, SystemOneError> {
         let started = Instant::now();
         let display_base_url = crate::redact::display_url(self.url.as_str());
@@ -163,13 +167,33 @@ impl SystemOneClient {
                 body,
             });
         }
-        let bytes = response
-            .bytes()
+        let Some(bytes) = read_success_body(response)
             .await
-            .map_err(|err| SystemOneError::Transport(err.without_url()))?;
+            .map_err(|err| SystemOneError::Transport(err.without_url()))?
+        else {
+            // Corps de plus de 4 Mio (`client.sdd`, audit 5b) : message fixe, aucun octet du
+            // corps recopié.
+            return Err(SystemOneError::InvalidResponse(
+                "réponse trop volumineuse".to_string(),
+            ));
+        };
         serde_json::from_slice::<SystemOneResponse>(&bytes)
             .map_err(|err| SystemOneError::InvalidResponse(err.to_string()))
     }
+}
+
+/// Lit le corps d'une réponse `2xx` par morceaux, au plus `SUCCESS_BODY_MAX_BYTES` octets
+/// (`client.sdd`, audit 5b). `None` dès que la borne est dépassée : l'appelant répond alors
+/// d'un message fixe, sans recopier le corps.
+async fn read_success_body(mut response: reqwest::Response) -> Result<Option<Vec<u8>>, reqwest::Error> {
+    let mut collected: Vec<u8> = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        collected.extend_from_slice(&chunk);
+        if collected.len() > SUCCESS_BODY_MAX_BYTES {
+            return Ok(None);
+        }
+    }
+    Ok(Some(collected))
 }
 
 /// Lit le début d'un corps d'erreur, en perte UTF-8, tronqué à `ERROR_BODY_MAX_CHARS`
