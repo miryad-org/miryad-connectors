@@ -7,9 +7,9 @@ license = "BSD-3-Clause"
 repository = "https://github.com/miryad-org/miryad-connectors"
 documentation = "https://docs.rs/miryad-connectors"
 readme = "README.md"
-keywords = ["jmap", "caldav", "rhai", "client", "cli"]
+keywords = ["feeds", "prometheus", "loki", "rhai", "client"]
 categories = ["api-bindings"]
-exclude = [".github/*", ".specdd/*", ".opencode/*", "dsd/*", "**/*.sdd"]
+exclude = [".github/*", ".specdd/*", ".opencode/*", "dsd/*", "**/*.sdd", "AGENTS.md", "CLAUDE.md", "opencode.json"]
 
 # Harnais contractualisé par tooling.sdd.
 [lints.rust]

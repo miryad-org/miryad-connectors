@@ -4,7 +4,7 @@ Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). API instable av
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-30
+## [0.1.0] - 2026-12-31
 
 ### Ajouté
 

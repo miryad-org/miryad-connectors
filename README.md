@@ -3,7 +3,7 @@
 Clients standardisés pour l'écosystème miryad : face Rust async, face Rhai optionnelle, utilisables
 depuis une CLI sans serveur web.
 
-Disponible (non publié) :
+Disponible :
 
 - `systemone` — client de l'API System One ([src/systemone/mod.sdd](src/systemone/mod.sdd)). Face Rust
   : `SystemOneClient::ask` avec `SystemOneRequest` / `SystemOneResponse`, erreurs typées sans secret
