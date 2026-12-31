@@ -87,7 +87,8 @@ Handles:
   Corps d'erreur non UTF-8 : lu en perte (`String::from_utf8_lossy`), tronqué comme le reste.
 
 Tasks:
-  [ ] 0.1.1 audit 5b : corps de succès borné à 4 Mio ; test d'abord.
+  [x] 0.1.1 audit 5b : corps de succès borné à 4 Mio ; test d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS, batterie verte).
   [x] Port depuis `miryad-core` 558eb5e, comportement inchangé ; seul le nom de crate change dans le test d'intégration.
     Validé 2026-12-16 (validator PASS : batterie verte, 15 tests, `rhai` absent du graphe).
   [x] Masquer les identifiants de `base_url` (`Debug`, trace, erreur) et n'envoyer qu'un en-tête `Authorization`.

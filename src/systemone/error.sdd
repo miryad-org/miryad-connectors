@@ -39,7 +39,8 @@ Exposes:
   `SystemOneError` — enum `pub`, quatre variantes, `retryable`.
 
 Tasks:
-  [ ] 0.1.1 audits 7a et 7c : corps absent de `Display` et expurgé de `Debug` ; tests d'abord.
+  [x] 0.1.1 audits 7a et 7c : corps absent de `Display` et expurgé de `Debug` ; tests d'abord.
+    Validé 2026-12-31 (validator Sonnet PASS, batterie verte).
   [x] Port depuis `miryad-core` 558eb5e, comportement inchangé.
     Validé 2026-12-16 (validator PASS : batterie verte, 15 tests, `rhai` absent du graphe).
 
