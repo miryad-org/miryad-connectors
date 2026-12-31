@@ -44,7 +44,9 @@ Must:
     `pub async fn ask(&self, request: &SystemOneRequest) -> Result<SystemOneResponse, SystemOneError>` :
     `POST` JSON ; si `api_key` est présente, en-tête `Authorization: Bearer {clé}` ; statut non `2xx` →
     `SystemOneError::Status { status, body }` avec `body` = début du corps tronqué à 512 caractères
-    (lecture du corps échouée → `body` vide, jamais une erreur de plus) ; réponse `2xx` non
+    (lecture du corps échouée → `body` vide, jamais une erreur de plus) ; le corps d'une réponse `2xx` est lu par
+    morceaux et borné à 4 Mio (4 194 304 octets) : au-delà, `InvalidResponse("réponse trop volumineuse")`, message
+    fixe (audit 5b de `miryad-core`, reporté en 0.1.1) ; réponse `2xx` non
     désérialisable en @SystemOneResponse → `InvalidResponse(<message serde>)` ; échec réseau ou délai →
     `Transport`, l'URL retirée de l'erreur (`reqwest::Error::without_url`). Aucune nouvelle tentative interne : la politique de retry appartient à l'appelant
     (il rejoue sur `retryable()`).
@@ -84,6 +86,7 @@ Handles:
   Corps d'erreur non UTF-8 : lu en perte (`String::from_utf8_lossy`), tronqué comme le reste.
 
 Tasks:
+  [ ] 0.1.1 audit 5b : corps de succès borné à 4 Mio ; test d'abord.
   [x] Port depuis `miryad-core` 558eb5e, comportement inchangé ; seul le nom de crate change dans le test d'intégration.
     Validé 2026-12-16 (validator PASS : batterie verte, 15 tests, `rhai` absent du graphe).
   [x] Masquer les identifiants de `base_url` (`Debug`, trace, erreur) et n'envoyer qu'un en-tête `Authorization`.
@@ -118,6 +121,11 @@ Scenario: une réponse 2xx illisible est InvalidResponse
   Given un serveur qui répond `200` avec `{"answers": 3}`
   When `ask` est appelé
   Then le résultat est @Err(SystemOneError::InvalidResponse(_)), `retryable() == false`
+
+Scenario: un corps de succès trop gros est refusé
+  Given un serveur qui répond `200` avec un corps de 5 Mio
+  When `ask` est appelé
+  Then le résultat est @Err(SystemOneError::InvalidResponse("réponse trop volumineuse")), sans aucun octet du corps
 
 Scenario: une redirection n'est pas suivie
   Given un serveur qui répond `307` vers un autre hôte

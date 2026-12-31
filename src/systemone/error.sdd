@@ -13,12 +13,12 @@ References:
   /dsd/miryad-connectors/systemone.md
 
 Must:
-  @SystemOneError — `pub enum`, `#[derive(Debug, thiserror::Error)]`, **exhaustif** (sans `#[non_exhaustive]`) :
+  @SystemOneError — `pub enum`, `#[derive(thiserror::Error)]`, `Debug` écrit à la main, **exhaustif** (sans `#[non_exhaustive]`) :
     `Config(String)` → `MRD-SYSTEMONE-001` → Display `MRD-SYSTEMONE-001: invalid configuration: {0}`
     `Transport(reqwest::Error)` → `MRD-SYSTEMONE-002` → Display `MRD-SYSTEMONE-002: transport error: {0}`
     `Status { status: u16, body: String }` → `MRD-SYSTEMONE-003` → Display
-      `MRD-SYSTEMONE-003: system one rejected request (status {status}): {body}` ; `body` est tronqué
-      à 512 caractères à la construction (par le client), jamais ici
+      `MRD-SYSTEMONE-003: system one rejected request (status {status})` : le corps distant n'est **jamais** dans le
+      message ; le champ `body` (tronqué à 512 caractères par le client) reste lisible par accès direct
     `InvalidResponse(String)` → `MRD-SYSTEMONE-004` → Display `MRD-SYSTEMONE-004: invalid response: {0}`
   `pub fn retryable(&self) -> bool` (`#[must_use]`) :
     `Config` → `false` ; `InvalidResponse` → `false` ;
@@ -26,17 +26,20 @@ Must:
       redirection, construction de requête : déterministes) ;
     `Status { status, .. }` → `true` pour `429`, `529` et tout `status >= 500` ; `false` pour le reste
       (`401`, `422` et toute autre `4xx` : rejouer ne change rien).
+  `Debug` rend `body` sous la forme `<redacted>` (`status` rendu) ; les autres variantes gardent leur rendu habituel.
+    Ces deux règles viennent des audits 7a et 7c de `miryad-core`, perdues au portage et reportées en 0.1.1.
   Pas de `impl From<reqwest::Error>` : le client choisit la variante explicitement (une erreur de
     corps de réponse est `InvalidResponse`, pas `Transport`).
   Compiler sous `#[cfg(feature = "systemone")]` (porté par ./mod.rs via la racine).
 
 Must not:
-  Embarquer la clé d'API ou l'en-tête `Authorization` dans un message d'erreur ou un `Debug`.
+  Embarquer la clé d'API, l'en-tête `Authorization` ou le corps d'une réponse distante dans un message d'erreur ou un `Debug`.
 
 Exposes:
   `SystemOneError` — enum `pub`, quatre variantes, `retryable`.
 
 Tasks:
+  [ ] 0.1.1 audits 7a et 7c : corps absent de `Display` et expurgé de `Debug` ; tests d'abord.
   [x] Port depuis `miryad-core` 558eb5e, comportement inchangé.
     Validé 2026-12-16 (validator PASS : batterie verte, 15 tests, `rhai` absent du graphe).
 
@@ -47,6 +50,12 @@ Scenario: les codes et messages sont stables
   Given une variante de chaque sorte
   When `to_string()` est appelé
   Then chaque message commence par son code `MRD-SYSTEMONE-001` à `-004`
+
+Scenario: le corps distant n'apparaît ni dans le message ni dans Debug
+  Given `SystemOneError::Status { status: 400, body: "secret-du-serveur" }`
+  When on la formate par `Display` et `Debug`
+  Then `Display` vaut `MRD-SYSTEMONE-003: system one rejected request (status 400)`, aucun des deux ne contient
+    `secret-du-serveur`, `Debug` contient `<redacted>` et `400`, et le champ `body` reste lisible
 
 Scenario: la retryabilité suit le statut
   Given des `Status` de code `429`, `529`, `500`, `503`, `401`, `422`, `404`
