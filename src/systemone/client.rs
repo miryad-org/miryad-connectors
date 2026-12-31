@@ -141,7 +141,8 @@ impl SystemOneClient {
     ///
     /// `Transport` pour un échec réseau ou un délai dépassé, `Status` pour un statut hors
     /// `2xx` (corps tronqué à 512 caractères), `InvalidResponse` pour un `2xx` non décodable
-    /// ou dont le corps dépasse 4 Mio (message fixe).
+    /// (message fixe : ligne et colonne, jamais le message de serde) ou dont le corps dépasse
+    /// 4 Mio (message fixe).
     pub async fn ask(&self, request: &SystemOneRequest) -> Result<SystemOneResponse, SystemOneError> {
         let started = Instant::now();
         let display_base_url = crate::redact::display_url(self.url.as_str());
@@ -177,8 +178,15 @@ impl SystemOneClient {
                 "réponse trop volumineuse".to_string(),
             ));
         };
-        serde_json::from_slice::<SystemOneResponse>(&bytes)
-            .map_err(|err| SystemOneError::InvalidResponse(err.to_string()))
+        serde_json::from_slice::<SystemOneResponse>(&bytes).map_err(|err| {
+            // Le message de serde recopie des valeurs du corps distant (`client.sdd`) :
+            // seule la position — ligne et colonne — est conservée.
+            SystemOneError::InvalidResponse(format!(
+                "réponse JSON invalide (ligne {}, colonne {})",
+                err.line(),
+                err.column()
+            ))
+        })
     }
 }
 

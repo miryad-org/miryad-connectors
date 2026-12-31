@@ -282,6 +282,47 @@ async fn reponse_2xx_illisible_est_invalid_response() {
     assert!(!err.retryable());
 }
 
+/// Scenario « une réponse illisible ne recopie pas le corps » (`client.sdd`) : un `200` dont
+/// le corps est mal typé ; le message donne la ligne et la colonne, sans recopier de valeur
+/// du corps — ni dans le message, ni le `Display`, ni le `Debug` de l'erreur.
+#[tokio::test]
+async fn une_reponse_illisible_ne_recopie_pas_le_corps() {
+    let server = fixed_server(
+        Recorder::default(),
+        StatusCode::OK,
+        r#"{"model":"m","answers":"SECRET-DU-SERVEUR"}"#,
+    );
+    let base = spawn(server).await;
+    let client = client_for(&base, Some("k"), 5);
+
+    let err = client
+        .ask(&sample_request())
+        .await
+        .expect_err("une réponse mal typée doit échouer");
+
+    let SystemOneError::InvalidResponse(message) = &err else {
+        panic!("InvalidResponse attendu, reçu {err:?}");
+    };
+    assert!(
+        !message.contains("SECRET-DU-SERVEUR"),
+        "corps recopié dans le message : {message}"
+    );
+    assert!(
+        message.contains("ligne") && message.contains("colonne"),
+        "ligne et colonne attendues dans le message : {message}"
+    );
+    let rendered = err.to_string();
+    assert!(
+        !rendered.contains("SECRET-DU-SERVEUR"),
+        "corps recopié dans le Display : {rendered}"
+    );
+    let rendered = format!("{err:?}");
+    assert!(
+        !rendered.contains("SECRET-DU-SERVEUR"),
+        "corps recopié dans le Debug : {rendered}"
+    );
+}
+
 /// Scenario « un corps de succès trop gros est refusé » (`client.sdd`, audit 5b) : un `200`
 /// portant 5 Mio doit donner `InvalidResponse("réponse trop volumineuse")`, message fixe,
 /// sans aucun octet du corps recopié.

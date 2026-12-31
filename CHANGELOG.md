@@ -14,6 +14,9 @@ Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). API instable av
 - `systemone` : le corps d'une réponse `2xx` est lu par morceaux et borné à 4 Mio (4 194 304
   octets) ; au-delà, `InvalidResponse("réponse trop volumineuse")` à message fixe, sans aucun
   octet du corps recopié (audit 5b de `miryad-core`, reporté).
+- `systemone` : une réponse `2xx` illisible donne `InvalidResponse("réponse JSON invalide
+  (ligne <l>, colonne <c>)")` à message fixe ; le message de serde, qui recopiait des valeurs du
+  corps distant, n'est plus utilisé (reporté).
 
 ## [0.1.0] - 2026-12-31
 
