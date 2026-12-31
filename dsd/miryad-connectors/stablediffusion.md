@@ -51,7 +51,14 @@ La génération ne modifie aucune donnée distante : `miryad-connectors#FR-6` (l
 
 ## Open Issues
 
-- **Serveur réel :** aucun essai contre `sd-server` à ce jour. Les noms des champs du bloc d'arguments viennent d'un
-  résumé de `common.cpp`, pas d'une lecture du code.
-- **`edit` sans `size` :** le serveur reprend les dimensions de la première image ; le plafond de dimensions ne
-  s'applique alors pas, seul le plafond d'octets borne la demande.
+- **Masque sans effet avec FLUX.2 klein :** essai du 2026-12-31 contre `sd-server`, image identique sans masque, avec un
+  masque à moitié blanc et avec un masque noir. `routes_openai.cpp` lit le champ `mask`, le programme de génération de ce
+  modèle ne l'utilise pas. L'envoi du masque n'est donc validé contre aucun serveur.
+- **`edit` sans `size` :** le serveur applique sa taille par défaut (`-W`/`-H`) s'il en a une, sinon celle de la première
+  image (`routes_openai.cpp`) ; le plafond de dimensions de l'hôte ne s'applique alors pas.
+
+## Essais
+
+2026-12-31, `sd-server` avec FLUX.2 klein 4B : `generate`, `edit` (une et deux images), `n`, `size`, les trois formats,
+`seed`, `steps`, `negative_prompt`, `cfg` et `model` acceptés ; réglages du bloc d'arguments retrouvés dans les
+métadonnées des images. Non essayé : envoi d'une clé, passage par un proxy.

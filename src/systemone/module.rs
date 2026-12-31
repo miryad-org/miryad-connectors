@@ -29,21 +29,21 @@ const NOUL_DOC: &[&str] = &[
 const NOUL_PARAMS: &[&str] = &["instructions: any", "map"];
 const NOUL_WITH_CRITERIA_PARAMS: &[&str] = &["instructions: any", "criteria: any", "map"];
 
-/// `///` comment and parameter names of the `choice` constructor, one source for both arities.
+/// `///` comment and parameter names of the `choice` constructor.
 const CHOICE_DOC: &[&str] = &[
-    "/// Builds the typed question `#{type: \"choice\", criteria, instructions?}` — no call is",
-    "/// made; `criteria` is a map, the content is the API's to decide.",
+    "/// Builds the typed question `#{type: \"choice\", criteria, instructions}` — no call is",
+    "/// made; `criteria` is a map, the content is the API's to decide. `instructions` is",
+    "/// mandatory.",
 ];
-const CHOICE_PARAMS: &[&str] = &["criteria: map", "map"];
-const CHOICE_WITH_INSTRUCTIONS_PARAMS: &[&str] = &["criteria: map", "instructions: any", "map"];
+const CHOICE_PARAMS: &[&str] = &["criteria: map", "instructions: any", "map"];
 
-/// `///` comment and parameter names of the `score` constructor, one source for both arities.
+/// `///` comment and parameter names of the `score` constructor.
 const SCORE_DOC: &[&str] = &[
-    "/// Builds the typed question `#{type: \"score\", criteria, instructions?}` — no call is",
-    "/// made; `criteria` is an array, the content is the API's to decide.",
+    "/// Builds the typed question `#{type: \"score\", criteria, instructions}` — no call is",
+    "/// made; `criteria` is an array, the content is the API's to decide. `instructions` is",
+    "/// mandatory.",
 ];
-const SCORE_PARAMS: &[&str] = &["criteria: array", "map"];
-const SCORE_WITH_INSTRUCTIONS_PARAMS: &[&str] = &["criteria: array", "instructions: any", "map"];
+const SCORE_PARAMS: &[&str] = &["criteria: array", "instructions: any", "map"];
 
 /// Host module of the connector: the script functions `ask`, `noul`, `choice` and `score` bound
 /// to `client` and the host-chosen `model`, registrable by
@@ -90,28 +90,16 @@ fn set_question_fns(module: &mut Module) {
         CHOICE_DOC,
         CHOICE_PARAMS,
     )
-    .set_into_module(module, |criteria: Dynamic| choice_question(criteria, None));
-    let _ = documented(
-        FuncRegistration::new("choice").with_namespace(FnNamespace::Internal),
-        CHOICE_DOC,
-        CHOICE_WITH_INSTRUCTIONS_PARAMS,
-    )
     .set_into_module(module, |criteria: Dynamic, instructions: Dynamic| {
-        choice_question(criteria, Some(instructions))
+        choice_question(criteria, instructions)
     });
     let _ = documented(
         FuncRegistration::new("score").with_namespace(FnNamespace::Internal),
         SCORE_DOC,
         SCORE_PARAMS,
     )
-    .set_into_module(module, |criteria: Dynamic| score_question(criteria, None));
-    let _ = documented(
-        FuncRegistration::new("score").with_namespace(FnNamespace::Internal),
-        SCORE_DOC,
-        SCORE_WITH_INSTRUCTIONS_PARAMS,
-    )
     .set_into_module(module, |criteria: Dynamic, instructions: Dynamic| {
-        score_question(criteria, Some(instructions))
+        score_question(criteria, instructions)
     });
 }
 
@@ -184,29 +172,24 @@ fn noul_question(instructions: Dynamic, criteria: Option<Dynamic>) -> Map {
     map
 }
 
-/// `#{type: "choice", criteria, instructions?}` — `instructions` absent dans la forme à un
-/// argument.
+/// `#{type: "choice", criteria, instructions}` — `instructions` est obligatoire (`module.sdd`).
 #[must_use]
-fn choice_question(criteria: Dynamic, instructions: Option<Dynamic>) -> Map {
+fn choice_question(criteria: Dynamic, instructions: Dynamic) -> Map {
     let mut map = Map::new();
     map.insert("type".into(), Dynamic::from("choice"));
     map.insert("criteria".into(), criteria);
-    if let Some(instructions) = instructions {
-        map.insert("instructions".into(), instructions);
-    }
+    map.insert("instructions".into(), instructions);
     map
 }
 
-/// `#{type: "score", criteria, instructions?}` — même forme que [`choice_question`], type
+/// `#{type: "score", criteria, instructions}` — même forme que [`choice_question`], type
 /// `score`.
 #[must_use]
-fn score_question(criteria: Dynamic, instructions: Option<Dynamic>) -> Map {
+fn score_question(criteria: Dynamic, instructions: Dynamic) -> Map {
     let mut map = Map::new();
     map.insert("type".into(), Dynamic::from("score"));
     map.insert("criteria".into(), criteria);
-    if let Some(instructions) = instructions {
-        map.insert("instructions".into(), instructions);
-    }
+    map.insert("instructions".into(), instructions);
     map
 }
 
@@ -309,8 +292,8 @@ mod tests {
                 "let state = #{a: 1}; \
                  let r = systemone::ask(state, #{ \
                      n: systemone::noul(\"Oui ?\"), \
-                     c: systemone::choice(#{options: [\"x\", \"y\"]}), \
-                     s: systemone::score([1, 2]) }); \
+                     c: systemone::choice(#{options: [\"x\", \"y\"]}, \"Choisis\"), \
+                     s: systemone::score([1, 2], \"Note\") }); \
                  r.n.noul == true && r.c.choice == \"x\" && r.s.score == 0.5",
             )
             .expect("un seul appel porte les trois questions");
@@ -332,16 +315,45 @@ mod tests {
                 "state": {"a": 1},
                 "questions": {
                     "n": {"type": "noul", "instructions": "Oui ?"},
-                    "c": {"type": "choice", "criteria": {"options": ["x", "y"]}},
-                    "s": {"type": "score", "criteria": [1, 2]}
+                    "c": {"type": "choice", "criteria": {"options": ["x", "y"]}, "instructions": "Choisis"},
+                    "s": {"type": "score", "criteria": [1, 2], "instructions": "Note"}
                 }
             })
         );
     }
 
+    /// Scenario « choice et score exigent instructions » (`module.sdd`) : le module pointe un
+    /// port fermé ; les inscriptions à un argument de `choice` et `score` n'existent plus —
+    /// chaque appel échoue, l'API en décidant du contenu (`instructions` obligatoire).
+    #[test]
+    fn choice_et_score_exigent_instructions() {
+        let engine = engine_with(systemone_module(
+            client_on(format!("http://127.0.0.1:{}", closed_port())),
+            "m",
+        ));
+        let choice_error = engine
+            .eval::<Dynamic>("systemone::choice(#{a: \"x\"})")
+            .expect_err("la forme à un argument de choice n'existe pas");
+        assert!(
+            choice_error
+                .to_string()
+                .contains("Function not found: systemone::choice (map)"),
+            "rhai doit signaler l'absence de la fonction à un argument, obtenu : {choice_error}"
+        );
+        let score_error = engine
+            .eval::<Dynamic>("systemone::score([\"a\"])")
+            .expect_err("la forme à un argument de score n'existe pas");
+        assert!(
+            score_error
+                .to_string()
+                .contains("Function not found: systemone::score (array)"),
+            "rhai doit signaler l'absence de la fonction à un argument, obtenu : {score_error}"
+        );
+    }
+
     /// Scenario « les constructeurs ne font aucun appel » (`module.sdd`) : le module pointe un
     /// port fermé — toute requête échouerait ; les trois constructeurs rendent malgré tout
-    /// leurs maps, champs optionnels absents pour les formes à un argument.
+    /// leurs maps, `criteria` absent pour la forme à un argument de `noul`.
     #[test]
     fn les_constructeurs_ne_font_aucun_appel() {
         let engine = engine_with(systemone_module(
@@ -351,11 +363,11 @@ mod tests {
         let out = engine
             .eval::<Dynamic>(
                 "let a = systemone::noul(\"Oui ?\"); \
-                 let b = systemone::choice(#{options: [\"x\"]}); \
-                 let c = systemone::score([1]); \
+                 let b = systemone::choice(#{options: [\"x\"]}, \"Choisis\"); \
+                 let c = systemone::score([1], \"Note\"); \
                  a.type == \"noul\" && a.instructions == \"Oui ?\" && a.criteria == () \
-                     && b.type == \"choice\" && b.criteria.options[0] == \"x\" && b.instructions == () \
-                     && c.type == \"score\" && c.criteria[0] == 1 && c.instructions == ()",
+                     && b.type == \"choice\" && b.criteria.options[0] == \"x\" && b.instructions == \"Choisis\" \
+                     && c.type == \"score\" && c.criteria[0] == 1 && c.instructions == \"Note\"",
             )
             .expect("les constructeurs ne font aucun appel, port fermé sans objet");
         assert!(out.cast::<bool>(), "les trois maps sont obtenues sans erreur");
@@ -483,8 +495,8 @@ mod tests {
     }
 
     /// « Sous `metadata`, les fonctions portent commentaire et noms de paramètres »
-    /// (`module.sdd`, `Must`) : une entrée par inscription (les constructeurs ont deux arités),
-    /// toutes commentées, nommées, avec un type de retour nommé.
+    /// (`module.sdd`, `Must`) : une entrée par inscription (`noul` a deux arités, `choice` et
+    /// `score` une seule), toutes commentées, nommées, avec un type de retour nommé.
     #[cfg(feature = "metadata")]
     #[test]
     fn fonctions_documentees_sous_metadata() {

@@ -26,9 +26,9 @@ Must:
     `ask(state, questions)` : `state` est une chaîne, une map ou un tableau ; `questions` une map non vide dont chaque
       valeur est une map. Rend la map des réponses, indexée par identifiant de question.
     `noul(instructions)`, `noul(instructions, criteria)` → `#{type: "noul", instructions, criteria?}`.
-    `choice(criteria)`, `choice(criteria, instructions)` → `#{type: "choice", criteria, instructions?}` ; `criteria` map.
-    `score(criteria)`, `score(criteria, instructions)` → `#{type: "score", criteria, instructions?}` ; `criteria`
-      tableau.
+    `choice(criteria, instructions)` → `#{type: "choice", criteria, instructions}` ; `criteria` map.
+    `score(criteria, instructions)` → `#{type: "score", criteria, instructions}` ; `criteria` tableau.
+    `instructions` est obligatoire : le serveur d'essai (`tev1` sous ollama) refuse la question sans lui.
     Les constructeurs ne font aucun appel ; une map écrite à la main par le script est acceptée par `ask`.
   `ask` envoie `model`, `state` et `questions` tels quels, par `vynil_core::rt::block_on`.
   Toute erreur est une erreur de script, avec sa chaîne `source()` (/src/script.sdd), jamais une panique.
@@ -41,6 +41,8 @@ Must not:
 Tasks:
   [x] Module, avec `metadata`.
     Validé 2026-12-30 (validator PASS : batterie verte, `rhai` absent du graphe).
+  [x] `choice` et `score` : `instructions` obligatoire, formes à un argument retirées.
+    Validé 2026-12-31 (validator PASS : batterie verte, `rhai` absent du graphe).
 
 Done when:
   Chaque `Scenario` est un test vert sous `systemone,rhai`, la batterie de /tooling.sdd passe.
@@ -55,6 +57,11 @@ Scenario: les constructeurs ne font aucun appel
   Given un module pointant un port fermé
   When le script appelle `noul`, `choice` et `score`
   Then il obtient les trois maps sans erreur
+
+Scenario: choice et score exigent instructions
+  Given un module pointant un port fermé
+  When le script appelle `choice(#{a: "x"})`, puis `score(["a"])`
+  Then chaque appel échoue : la fonction à un argument n'existe pas
 
 Scenario: questions invalides refusées avant l'appel
   Given un serveur local qui compte les requêtes
