@@ -1,6 +1,7 @@
 //! RSS/Atom feed reading for Rhai (issue vynil-org/vynil-core#56, `mod.sdd`).
 //!
-//! Two levels of API over one kernel — fetch through [`vynil_core::http::RestClient`], parse
+//! Two levels of API over one kernel — fetch through the guarded [`Fetcher`] (the module's
+//! sole egress: a [`FeedsNetPolicy`] judges every resolved address at every hop), parse
 //! through `feed-rs`, normalize into [`crate::feeds::FeedEntry`]: [`crate::feeds::feed_read`] is
 //! stateless (the whole stream is downloaded every call), [`crate::feeds::feed_poll`] carries an
 //! opaque, versioned [`crate::feeds::FeedCursor`] the caller persists as-is, with conditional
@@ -15,10 +16,10 @@
 //! `feed_poll`, the Rhai faces) bridge their fetch once through `vynil_core::rt::block_on`; the
 //! async-first [`crate::feeds::FeedClient`] awaits the same fetch with no bridge. Either way no
 //! tokio panic reaches the host. Errors arrive typed, never as a panic: an invalid feed is
-//! [`FeedError::Invalid`] (`FEED-001`), a bad cursor is
-//! [`FeedError::Cursor`] (`FEED-002`), transport failures keep their
-//! [`FeedError::Transport`] shape and a non-2xx status (other than a
-//! `304`) is a [`FeedError::Status`].
+//! [`FeedError::Invalid`] (`FEED-001`), a bad cursor is [`FeedError::Cursor`] (`FEED-002`),
+//! and every failure of the guarded fetch — refused address, resolution, redirect, status,
+//! size, timeout, transport — is [`FeedError::Unavailable`], the single fixed
+//! `MRD-FEEDS-002` message of the guard (décision 2027-01-02, « Erreur réseau unique »).
 //!
 //! Nothing is auto-wired into `Script::new_bare` — the network is never auto-wired
 //! (`mod.sdd`, `engine.sdd`); call `crate::feeds::feeds_rhai_register` or register
@@ -27,6 +28,8 @@
 //! Rhai face needs `feeds` AND `rhai`).
 
 use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::RwLock;
 
 use feed_rs::{model::Entry as RsEntry, parser};
 #[cfg(feature = "rhai")]
@@ -40,7 +43,23 @@ use tracing::warn;
 
 #[cfg(feature = "rhai")]
 use vynil_core::chrono::DateTimeHandler;
-use vynil_core::http::RestClient;
+
+use crate::feeds::policy::normalize_url;
+
+// ── Garde réseau et analyse assainies (portées depuis miryad-core 0.15.0, `src/feeds/*.sdd`) ──
+// Modules privés : leur surface publique est ré-exportée à la racine du module `feeds`
+// (`src/feeds/policy.sdd`, `src/feeds/fetch.sdd`, `src/feeds/parse.sdd`, `Must` 0.2.0 : « Les
+// éléments deviennent publics sous `miryad_connectors::feeds` »).
+mod fetch;
+#[cfg(feature = "feeds-sanitize")]
+mod parse;
+mod policy;
+
+pub use fetch::{FetchOutcome, Fetcher, Resolver, SystemResolver, Validators};
+#[cfg(feature = "feeds-sanitize")]
+#[cfg_attr(docsrs, doc(cfg(feature = "feeds-sanitize")))]
+pub use parse::{ParsedEntry, ParsedFeed, parse_feed};
+pub use policy::{FeedsNetPolicy, IpNet};
 
 // Aides communes aux faces Rhai des clients (`src/script.sdd`) : `documented`, `RhaiRes`,
 // `rhai_err`, `rhai_err_str`. `Target` et `register_free_at` restent ici.
@@ -66,22 +85,12 @@ pub enum FeedError {
     #[error("FEED-002 invalid feed cursor: {0}")]
     Cursor(String),
 
-    /// HTTP transport failure: timeout, unreachable host, TLS, interrupted body. The wrapped
-    /// `reqwest::Error` never carries its URL: every conversion strips it (`without_url`), a
-    /// private feed URL keeping a token in its query (`mod.sdd` « Sans URL dans les erreurs »,
-    /// DSD `miryad-connectors` `NFR-3`).
-    #[error("Reqwest error: {0}")]
-    Transport(#[source] reqwest::Error),
-
-    /// A non-2xx status other than `304`. The `message` (the server's error detail) is
-    /// deliberately kept out of the [`std::fmt::Display`], as in the origin.
-    #[error("Get query failed: {status}")]
-    Status {
-        /// The HTTP status code.
-        status: u16,
-        /// The server's error detail, never rendered by `Display`.
-        message: String,
-    },
+    /// Any failure of the guarded fetch — refused address, resolution, redirect, status,
+    /// size, timeout, transport (`mod.sdd`, décision 2027-01-02 « Erreur réseau unique ») :
+    /// exactly the fixed message of [`FeedsError::FeedUnavailable`], never an URL, an
+    /// address, a status or a body (DSD `miryad-connectors` `NFR-3`).
+    #[error("{}", FeedsError::FeedUnavailable)]
+    Unavailable,
 
     /// The `vynil-core` cancellation token of the calling thread was cancelled during a
     /// synchronous call: `rt::block_on` refused the fetch (before or during), the operation is
@@ -98,22 +107,31 @@ pub enum FeedError {
 /// Result of a `feeds` operation: errors carry as [`FeedError`].
 type Result<T> = std::result::Result<T, FeedError>;
 
-/// Conversion d'une `reqwest::Error` nue : l'URL est retirée (`without_url`) avant d'être
-/// portée — une URL de flux privé peut garder un jeton dans sa query (`mod.sdd` « Sans URL
-/// dans les erreurs », DSD `miryad-connectors` `NFR-3`). Remplace le `#[from]` de la variante
-/// [`FeedError::Transport`], qui portait l'URL telle quelle.
-impl From<reqwest::Error> for FeedError {
-    fn from(err: reqwest::Error) -> Self {
-        Self::Transport(err.without_url())
+/// Conversion d'un échec de la garde réseau ou de l'analyse portés (`src/feeds/policy.sdd`,
+/// `src/feeds/fetch.sdd`, `src/feeds/parse.sdd`) : « Erreur réseau unique » (décision
+/// 2027-01-02, `mod.sdd`) — tout échec du récupérateur devient [`FeedError::Unavailable`],
+/// au message fixe de [`FeedsError::FeedUnavailable`]. Une URL illisible reste
+/// [`FeedError::Invalid`] (« URL illisible ou sans hôte », `mod.sdd` « Erreurs ») ; une
+/// variable d'environnement illisible porte en [`FeedError::Other`] son code stable et le
+/// NOM de la variable fautive, jamais sa valeur.
+impl From<FeedsError> for FeedError {
+    fn from(err: FeedsError) -> Self {
+        match err {
+            FeedsError::InvalidUrl => Self::Invalid(err.message()),
+            FeedsError::FeedUnavailable => Self::Unavailable,
+            FeedsError::InvalidConfig(_) => Self::Other(err.to_string()),
+        }
     }
 }
 
 impl From<vynil_core::Error> for FeedError {
     fn from(err: vynil_core::Error) -> Self {
         match err {
-            // Même retrait d'URL que le `From` nu : le pont `rt::block_on` et
-            // `RestClient::http_get_async` portent leurs échecs de transport ici.
-            vynil_core::Error::ReqwestError(e) => Self::Transport(e.without_url()),
+            // Le récupérateur gardé ne laisse jamais passer une erreur `reqwest` (elle devient
+            // `FeedUnavailable` dans `./fetch.rs`) et le pont `rt::block_on` n'en produit
+            // plus : armée défensive. Son `Display` porterait l'URL (« Sans URL dans les
+            // erreurs ») : jamais rendu — la famille réseau unique l'emporte.
+            vynil_core::Error::ReqwestError(_) => Self::Unavailable,
             // Le pont tokio refusé (`rt::block_on` sur un runtime `current_thread`) porte son
             // message en `Other` : le porter tel quel, sans double préfixe `Error:`.
             vynil_core::Error::Other(s) => Self::Other(s),
@@ -124,6 +142,117 @@ impl From<vynil_core::Error> for FeedError {
             other => Self::Other(other.to_string()),
         }
     }
+}
+
+/// Erreur interne de la garde réseau et de l'analyse portées depuis miryad-core
+/// (`src/feeds/policy.sdd`, `src/feeds/fetch.sdd`, `src/feeds/parse.sdd`, `Raises`) : un code
+/// `MRD-FEEDS-NNN` par cas, un message **fixe et borné** — jamais une URL, une adresse, un
+/// statut HTTP, un corps ni une valeur fournie par un appelant. Seules les variantes que le
+/// portage emploie vivent ici ; les fonctions publiques du module (`feed_read`, `feed_poll`,
+/// [`FeedClient`]) porteront leurs échecs en [`FeedError`], aux mêmes messages fixes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FeedsError {
+    /// `MRD-FEEDS-001` — URL refusée avant toute requête : syntaxe, schéma, identifiants,
+    /// longueur.
+    InvalidUrl,
+    /// `MRD-FEEDS-002` — toute récupération ou analyse en échec, adresse refusée comprise :
+    /// une seule erreur générique, pour que les échecs ne se distinguent pas.
+    FeedUnavailable,
+    /// `MRD-FEEDS-004` — garde réseau, bornes ou variable d'environnement invalides. Porte le
+    /// **nom** de la règle ou de la variable fautive, jamais sa valeur.
+    InvalidConfig(&'static str),
+}
+
+impl FeedsError {
+    /// Code stable `MRD-FEEDS-NNN` de la variante.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidUrl => "MRD-FEEDS-001",
+            Self::FeedUnavailable => "MRD-FEEDS-002",
+            Self::InvalidConfig(_) => "MRD-FEEDS-004",
+        }
+    }
+
+    /// Message fixe de la variante ; `InvalidConfig` nomme la règle ou la variable fautive,
+    /// jamais sa valeur.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::InvalidUrl => "invalid feed URL".to_string(),
+            Self::FeedUnavailable => "feed unavailable".to_string(),
+            Self::InvalidConfig(name) => format!("invalid feeds configuration: {name}"),
+        }
+    }
+}
+
+impl std::fmt::Display for FeedsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code(), self.message())
+    }
+}
+
+impl std::error::Error for FeedsError {}
+
+/// Politique réseau posée par l'hôte pour tout le module (`src/feeds/mod.sdd`, `Must` 0.2.0) :
+/// `None` tant que l'hôte n'en a posé aucune — la résolution d'une récupération retombe alors
+/// sur les variables `MIRYAD_FEEDS_*` (`FeedsNetPolicy::from_env`), sinon sur le défaut.
+static HOST_POLICY: RwLock<Option<FeedsNetPolicy>> = RwLock::new(None);
+
+/// Pose la politique réseau du module (`src/feeds/mod.sdd`, `Must` 0.2.0) : elle prime sur les
+/// variables `MIRYAD_FEEDS_*` et sur le défaut pour toute récupération du module. L'hôte la pose
+/// avant tout appel ; sans elle, c'est l'environnement puis le défaut (adresses publiques seules,
+/// bornes par défaut) qui gouvernent la garde réseau.
+pub fn set_feeds_net_policy(policy: FeedsNetPolicy) {
+    // Écriture sans panique : un verrou empoisonné (un autre tenant a paniqué) rend son guard,
+    // la pose quand même aboutit — l'hôte qui pose une politique ne doit jamais paniquer.
+    let mut slot = HOST_POLICY
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *slot = Some(policy);
+}
+
+/// Remet `HOST_POLICY` à `None` (`src/feeds/mod.sdd`, Scenario « un script ne joint pas un
+/// service interne ») : les tests du module posent leur politique, puis rendent l'état global à
+/// son état initial — sans ce retour à zéro, une pose fuiterait dans les tests parallèles voisins
+/// (l'état de module est interdit hors tests, `mod.sdd` `Must not` « Stocker quoi que ce soit »).
+#[cfg(test)]
+fn reset_feeds_net_policy() {
+    let mut slot = HOST_POLICY
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *slot = None;
+}
+
+impl FeedsNetPolicy {
+    /// Politique issue de l'environnement du processus (`src/feeds/mod.sdd`, `Must` 0.2.0) : le
+    /// défaut auquel les variables `MIRYAD_FEEDS_*` sont appliquées — une variable posée remplace
+    /// la valeur du défaut, absente, il reste (`src/feeds/policy.sdd`, `Must`). L'accès à
+    /// l'environnement du processus reste confiné à cette fonction : `./policy.rs` ne le lit
+    /// jamais (`src/feeds/policy.sdd`, `Must not` — `lookup` est le seul accès).
+    ///
+    /// # Errors
+    ///
+    /// Rend [`FeedsError::InvalidConfig`] nommant la variable fautive, jamais sa valeur.
+    pub fn from_env() -> std::result::Result<Self, FeedsError> {
+        Self::default().with_env(|name| std::env::var_os(name))
+    }
+}
+
+/// La politique réseau d'une récupération (`src/feeds/mod.sdd`, `Must` 0.2.0) : celle que
+/// l'hôte a posée ([`set_feeds_net_policy`]), sinon les variables `MIRYAD_FEEDS_*`
+/// ([`FeedsNetPolicy::from_env`]), sinon le défaut — adresses publiques seules, bornes par
+/// défaut. Une variable illisible porte son code stable et le nom de la variable, jamais sa
+/// valeur ([`FeedError::Other`]).
+fn resolve_policy() -> Result<FeedsNetPolicy> {
+    // Lecture sans panique : un verrou empoisonné (un autre tenant a paniqué) rend son guard.
+    let host = HOST_POLICY
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(policy) = host.clone() {
+        return Ok(policy);
+    }
+    FeedsNetPolicy::from_env().map_err(FeedError::from)
 }
 
 /// Double cible du motif d'enregistrement Rhai (motif privé de `vynil-core` `src/engine.rs`,
@@ -356,23 +485,19 @@ enum Fetch {
     },
 }
 
-/// One GET of `url` on the live path, as a future: the whole exchange (request, status, body)
-/// runs in this one future, so the synchronous callers bridge it once with
-/// `vynil_core::rt::block_on` and the [`FeedClient`] awaits it with no bridge at all.
-/// `template` (when present) supplies the headers, CA and mTLS identity of the request; its base
-/// URL is ignored and replaced by the origin of `url`. `If-None-Match` / `If-Modified-Since` from
-/// `cursor` when `conditional`, `304` surfaced as [`Fetch::NotModified`], a non-2xx refusal as
-/// [`FeedError::Status`], transport failures kept as [`FeedError::Transport`], an unparseable
-/// URL as [`FeedError::Invalid`]. Credentials embedded in `url` are dropped (never logged).
-/// Without a host identity (`vynil_core::client_name_is_set` false), no request goes out at all:
-/// [`FeedError::Other`] names [`crate::set_client_name`] (`src/feeds/mod.sdd`, « Identité de
-/// l'hôte »).
-async fn fetch_live(
-    template: Option<&RestClient>,
-    url: &str,
-    cursor: &FeedCursor,
-    conditional: bool,
-) -> Result<Fetch> {
+/// One GET of `url` on the live path, as a future: the whole exchange (policy, guarded hops,
+/// body) runs in this one future, so the synchronous callers bridge it once with
+/// `vynil_core::rt::block_on` and the [`FeedClient`] awaits it with no bridge at all. The
+/// request goes out ONLY through [`Fetcher`] under the resolved policy
+/// ([`set_feeds_net_policy`], else `MIRYAD_FEEDS_*` via [`FeedsNetPolicy::from_env`], else the
+/// default — `mod.sdd`, `Must` 0.2.0) : every failure of the fetcher is
+/// [`FeedError::Unavailable`], the single fixed `MRD-FEEDS-002` message, an unreadable URL
+/// (syntax, scheme, embedded credentials, length) is [`FeedError::Invalid`]. `If-None-Match` /
+/// `If-Modified-Since` from `cursor` when `conditional`, `304` surfaced as
+/// [`Fetch::NotModified`]. Without a host identity (`vynil_core::client_name_is_set` false), no
+/// request goes out at all: [`FeedError::Other`] names [`crate::set_client_name`]
+/// (`src/feeds/mod.sdd`, « Identité de l'hôte »).
+async fn fetch_live(url: &str, cursor: &FeedCursor, conditional: bool) -> Result<Fetch> {
     // Identité de l'hôte (`src/feeds/mod.sdd`, « Identité de l'hôte ») : `vynil-core` panique si
     // une requête part avant `set_client_name`. Toute requête réelle vérifie d'abord le nom
     // posé et rend sinon l'erreur nommant la fonction à appeler.
@@ -382,88 +507,38 @@ async fn fetch_live(
                 .to_string(),
         ));
     }
-    let parsed = url::Url::parse(url).map_err(|e| FeedError::Invalid(format!("invalid feed url: {e}")))?;
-    let base = base_without_credentials(&parsed)?;
-    let mut path = parsed
-        .path()
-        .strip_prefix('/')
-        .unwrap_or(parsed.path())
-        .to_string();
-    if let Some(query) = parsed.query() {
-        path.push('?');
-        path.push_str(query);
-    }
-    let mut client = match template {
-        Some(model) => {
-            let mut client = model.clone();
-            client.baseurl(&base);
-            client
+    // Normalisation avant toute requête : schéma, hôte, identifiants, longueur (`./policy.rs`).
+    let normalized = normalize_url(url).map_err(FeedError::from)?;
+    let policy = resolve_policy()?;
+    let validators = if conditional {
+        Validators {
+            etag: cursor.etag.clone(),
+            last_modified: cursor.last_modified.clone(),
         }
-        None => RestClient::new(&base),
+    } else {
+        Validators::default()
     };
-    if conditional {
-        if let Some(etag) = &cursor.etag {
-            client.add_header("If-None-Match", etag);
-        }
-        if let Some(last_modified) = &cursor.last_modified {
-            client.add_header("If-Modified-Since", last_modified);
-        }
+    let fetcher = Fetcher::new(policy, Arc::new(SystemResolver));
+    match fetcher
+        .fetch(&normalized, &validators)
+        .await
+        .map_err(FeedError::from)?
+    {
+        FetchOutcome::NotModified => Ok(Fetch::NotModified),
+        FetchOutcome::Fetched { body, validators } => Ok(Fetch::Body {
+            bytes: body,
+            etag: validators.etag,
+            last_modified: validators.last_modified,
+        }),
     }
-    let response = client.http_get_async(&path).await?;
-    let status = response.status();
-    if status.as_u16() == 304 {
-        return Ok(Fetch::NotModified);
-    }
-    if !status.is_success() {
-        return Err(FeedError::Status {
-            status: status.as_u16(),
-            message: format!(
-                "The server returned the error: {} {}",
-                status.as_str(),
-                status.canonical_reason().unwrap_or("unknown")
-            ),
-        });
-    }
-    let etag = header_value(&response, "etag");
-    let last_modified = header_value(&response, "last-modified");
-    // Le `From` nu retire l'URL de l'échec (`mod.sdd` « Sans URL dans les erreurs »).
-    let bytes = response.bytes().await.map_err(FeedError::from)?;
-    Ok(Fetch::Body {
-        bytes: bytes.to_vec(),
-        etag,
-        last_modified,
-    })
 }
 
 /// The synchronous fetch of the kernel: the live exchange bridged once by
 /// `vynil_core::rt::block_on`.
 fn fetch_blocking(url: &str, cursor: &FeedCursor, conditional: bool) -> Result<Fetch> {
-    vynil_core::rt::block_on(fetch_live(None, url, cursor, conditional))
+    vynil_core::rt::block_on(fetch_live(url, cursor, conditional))
         .map_err(FeedError::from)
         .and_then(|r| r)
-}
-
-/// `scheme://host[:port]` of `parsed`, userinfo deliberately dropped (a credential-bearing URL
-/// must never reach an error message or a log, `mod.sdd` `Must not`).
-fn base_without_credentials(parsed: &url::Url) -> Result<String> {
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| FeedError::Invalid("feed url has no host".to_string()))?;
-    let mut base = format!("{}://{host}", parsed.scheme());
-    if let Some(port) = parsed.port() {
-        use std::fmt::Write as _;
-        let _ = write!(base, ":{port}");
-    }
-    Ok(base)
-}
-
-/// One response header as text, `None` when absent or not valid UTF-8.
-fn header_value(response: &reqwest::Response, name: &str) -> Option<String> {
-    response
-        .headers()
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .map(ToString::to_string)
 }
 
 /// Parses the served body and normalizes it, deduplicating repeated guids (the first entry
@@ -613,8 +688,9 @@ fn poll_core(url: &str, cursor: &FeedCursor) -> Result<FeedPollResult> {
 ///
 /// # Errors
 ///
-/// [`FeedError::Invalid`] on a non-feed body, [`FeedError::Transport`] on transport failure,
-/// [`FeedError::Status`] on a non-2xx status.
+/// [`FeedError::Invalid`] on a non-feed body or an unreadable URL, [`FeedError::Unavailable`]
+/// on any guarded fetch failure (refused address, resolution, redirect, status, size,
+/// timeout, transport — the single fixed `MRD-FEEDS-002` message).
 pub fn feed_read(url: &str, since: Option<i64>) -> Result<Vec<FeedEntry>> {
     read_core(url, since)
 }
@@ -643,7 +719,7 @@ const FEED_READ_DOC: &[&str] = &[
     "/// Reads the RSS/Atom feed at `url` as an array of entry maps {guid, url, title, published,",
     "/// updated, content, source}, keeping only those dated after `since` ((), i64 UTC",
     "/// milliseconds or DateTimeHandler; an entry with no date at all is kept). Typed failures:",
-    "/// FEED-001 (invalid feed), transport errors, non-2xx statuses.",
+    "/// FEED-001 (invalid feed), MRD-FEEDS-002 (feed unavailable).",
 ];
 #[cfg(feature = "rhai")]
 const FEED_READ_PARAMS: &[&str] = &["url: string", "since: ()|i64|DateTimeHandler", "array"];
@@ -763,19 +839,11 @@ pub fn feeds_module() -> Module {
 
 /// Async-first client of the feeds kernel (`mod.sdd`, `FeedClient`): the same fetch, parse,
 /// filter and cursor logic as [`feed_read`] / [`feed_poll`], awaited instead of bridged. Cheap to
-/// clone; it holds no state of its own (the cursor stays with the caller).
-#[derive(Clone)]
-pub struct FeedClient {
-    template: Option<RestClient>,
-}
-
-impl std::fmt::Debug for FeedClient {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FeedClient")
-            .field("template", &self.template.as_ref().map(|_| "<redacted>"))
-            .finish()
-    }
-}
+/// clone; it holds no state of its own — the cursor stays with the caller, and every request
+/// goes out through [`Fetcher`] under the policy of the module (`set_feeds_net_policy`, else
+/// `MIRYAD_FEEDS_*`, else the default — `mod.sdd`, `Must` 0.2.0 : the host client is gone).
+#[derive(Clone, Debug)]
+pub struct FeedClient;
 
 impl Default for FeedClient {
     fn default() -> Self {
@@ -784,19 +852,10 @@ impl Default for FeedClient {
 }
 
 impl FeedClient {
-    /// A client with the default HTTP client (no host headers, no CA, no mTLS).
+    /// A client with the default fetch: the policy of the module, the system resolver.
     #[must_use]
     pub fn new() -> Self {
-        Self { template: None }
-    }
-
-    /// A client whose requests are built from `template` (headers, CA, mTLS); its base URL is
-    /// ignored: each call points a clone of it at the origin of the feed it reads.
-    #[must_use]
-    pub fn with_rest_client(template: RestClient) -> Self {
-        Self {
-            template: Some(template),
-        }
+        Self
     }
 
     /// Reads the feed at `url` (async, no `block_on`): see [`feed_read`].
@@ -805,7 +864,7 @@ impl FeedClient {
     ///
     /// The [`feed_read`] errors.
     pub async fn read(&self, url: &str, since: Option<i64>) -> Result<Vec<FeedEntry>> {
-        let fetched = fetch_live(self.template.as_ref(), url, &FeedCursor::default(), false).await?;
+        let fetched = fetch_live(url, &FeedCursor::default(), false).await?;
         read_after_fetch(fetched, url, since)
     }
 
@@ -815,7 +874,7 @@ impl FeedClient {
     ///
     /// The [`feed_poll`] errors.
     pub async fn poll(&self, url: &str, cursor: &FeedCursor) -> Result<FeedPollResult> {
-        let fetched = fetch_live(self.template.as_ref(), url, cursor, true).await?;
+        let fetched = fetch_live(url, cursor, true).await?;
         poll_after_fetch(fetched, url, cursor)
     }
 }
@@ -1092,9 +1151,37 @@ mod tests {
     }
 
     fn set_name() {
-        // `RestClient` exige une identité client globale (`vynil_core::set_client_name`, sinon
-        // panique à l'émission) ; aucune face feeds n'asserte le nom lui-même.
+        // Toute requête réelle vérifie d'abord l'identité posée (`vynil_core::client_name_is_set`,
+        // `src/feeds/mod.sdd` « Identité de l'hôte ») et le `User-Agent` de la récupération la
+        // porte ; aucune face feeds n'asserte le nom lui-même.
         set_client_name(|| "vynil-core-tests".to_string());
+    }
+
+    // ── Politique réseau des tests ────────────────────────────────────────────
+    // `HOST_POLICY` est un état global du module : posé par un test, il fuiterait dans les
+    // lectures loopback des tests voisins et corromptrait la phase « politique par défaut »
+    // du Scenario « un script ne joint pas un service interne ». Un seul verrou sérialise les
+    // tests qui touchent à la politique ; chacun pose la sienne puis la remet à `None`
+    // (`reset_feeds_net_policy`).
+
+    static NET: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Prend le verrou des tests réseau : sérialise l'accès à `HOST_POLICY`. Mutex `tokio` :
+    /// les corps `#[tokio::test]` lèvent l'attente entre les `.await` (clippy
+    /// `await_holding_lock` ne vise que les mutex `std`) ; les deux `#[test]` synchrones le
+    /// prennent via un runtime temporaire.
+    async fn net() -> tokio::sync::MutexGuard<'static, ()> {
+        NET.lock().await
+    }
+
+    /// Pose la politique autorisant le loopback : les serveurs de test (`MockServer`,
+    /// `silent_server`) écoutent sur `127.0.0.1`, que la politique par défaut (adresses
+    /// publiques seules) refuserait.
+    fn allow_loopback() {
+        set_feeds_net_policy(FeedsNetPolicy {
+            allowed_cidrs: vec!["127.0.0.1/32".parse().expect("préfixe CIDR valide")],
+            ..FeedsNetPolicy::default()
+        });
     }
 
     fn ms(y: i32, m: u32, d: u32) -> i64 {
@@ -1108,8 +1195,8 @@ mod tests {
         format!("{}/{}", server.base_url(), path)
     }
 
-    /// Serveur HTTP brut qui accepte la connexion sans JAMAIS répondre (silence) : le transport
-    /// meurt, `ReqwestError`.
+    /// Serveur HTTP brut qui accepte la connexion sans JAMAIS répondre (silence) : aucune ligne
+    /// de statut n'est émise, l'échéance de la politique coupe la récupération.
     fn silent_server() -> std::net::SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let addr = listener.local_addr().expect("local_addr");
@@ -1140,7 +1227,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_atom_et_rss2_donnent_les_memes_feed_entry() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         server.mock(|when, then| {
             when.method(GET).path("/atom.xml");
@@ -1185,7 +1274,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_premier_passage_puis_passage_sans_changement() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         let conditional = server.mock(|when, then| {
             when.method(GET).path("/f.xml").header("if-none-match", "\"a\"");
@@ -1222,7 +1313,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_nouvelle_entree_republiee_a_date_ancienne() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         server.mock(|when, then| {
             when.method(GET).path("/f.xml");
@@ -1246,7 +1339,9 @@ mod tests {
     // non UTC et à fraction de seconde (les autres fixtures sont en UTC, à la seconde entière).
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_date_a_fuseau_et_fraction_rendue_en_ms_utc() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         server.mock(|when, then| {
             when.method(GET).path("/f.xml");
@@ -1280,7 +1375,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_entree_sans_date_gardee_en_rust() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         server.mock(|when, then| {
             when.method(GET).path("/f.xml");
@@ -1305,7 +1402,9 @@ mod tests {
     #[cfg(feature = "rhai")]
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_entree_sans_date_gardee_en_script() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         server.mock(|when, then| {
             when.method(GET).path("/f.xml");
@@ -1338,7 +1437,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_guid_derive_sha256_identique_dun_passage_a_lautre() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         server.mock(|when, then| {
             when.method(GET).path("/f.xml");
@@ -1359,7 +1460,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_entree_sans_guid_url_ni_titre_ecartee_avec_warn() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         server.mock(|when, then| {
             when.method(GET).path("/f.xml");
@@ -1394,7 +1497,9 @@ mod tests {
     #[cfg(feature = "rhai")]
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_curseur_version_inconnue_refuse_sans_panique() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         // Face Rust : from_map refuse v != 1 et tout champ mal formé par FeedError::Cursor.
         // Les entiers d'un map viennent des littéraux de script rhai, des `i64` (`INT`).
         let mut bad = Map::new();
@@ -1444,7 +1549,9 @@ mod tests {
     #[cfg(feature = "rhai")]
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_un_curseur_de_vynil_core_est_accepte() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         let conditional = server.mock(|when, then| {
             when.method(GET).path("/f.xml").header("if-none-match", "\"a\"");
@@ -1495,7 +1602,9 @@ mod tests {
     // le noyau Rust porte le même curseur en forme typée, assertion inchangée.
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_seen_est_elague() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         server.mock(|when, then| {
             when.method(GET).path("/f.xml");
@@ -1516,7 +1625,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_perdre_le_curseur_ne_perd_rien() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         server.mock(|when, then| {
             when.method(GET).path("/f.xml");
@@ -1545,7 +1656,16 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_flux_invalide_non_xml_silence_et_500() {
+        let _net = net().await;
         set_name();
+        // Politique de test : loopback autorisé (les serveurs écoutent sur 127.0.0.1) et délai
+        // d'une seconde — le serveur silencieux est coupé par l'échéance de la récupération
+        // plutôt que d'attendre le délai par défaut de dix secondes.
+        set_feeds_net_policy(FeedsNetPolicy {
+            allowed_cidrs: vec!["127.0.0.1/32".parse().expect("préfixe CIDR valide")],
+            timeout_secs: 1,
+            ..FeedsNetPolicy::default()
+        });
         // 200 + corps « not xml » → FeedInvalid (FEED-001).
         let server = MockServer::start();
         server.mock(|when, then| {
@@ -1561,29 +1681,33 @@ mod tests {
             matches!(err, FeedError::Invalid(_)),
             "FeedInvalid attendu, obtenu : {err:?}"
         );
-        // 500 → Status (hors 304, tout non-2xx) ; le statut 500 est porté par la variante.
+        // 500 → Unavailable, au message fixe de la garde (« Erreur réseau unique », décision
+        // 2027-01-02 : les échecs ne se distinguent pas, le statut n'est plus porté).
         let err = feed_read(&url_on(&server, "boom"), None).expect_err("500 refusé");
-        match err {
-            FeedError::Status { status, .. } => {
-                assert_eq!(status, 500);
-            }
-            other => panic!("Status attendu, obtenu : {other:?}"),
-        }
-        // Source injoignable → Transport (le pont sert l'échec typé).
+        assert!(
+            matches!(err, FeedError::Unavailable),
+            "Unavailable attendu, obtenu : {err:?}"
+        );
+        assert_eq!(
+            err.to_string(),
+            FeedsError::FeedUnavailable.to_string(),
+            "le message fixe est celui de la garde"
+        );
+        // Source injoignable → la même erreur fixe qu'une panne.
         let err = feed_read("http://127.0.0.1:1/f.xml", None).expect_err("port fermé");
         assert!(
-            matches!(err, FeedError::Transport(_)),
-            "Transport attendu, obtenu : {err:?}"
+            matches!(err, FeedError::Unavailable),
+            "Unavailable attendu, obtenu : {err:?}"
         );
-        // Silence (serveur qui ne répond jamais rien) → Transport, la même famille de
-        // transport qu'un délai dépassé (le plafond de 5 min de RestClient n'est pas rejouable
-        // en test — même voie d'erreur).
+        // Silence (serveur qui ne répond jamais rien) → Unavailable, coupé par l'échéance
+        // d'une seconde de la politique de test.
         let addr = silent_server();
         let err = feed_read(&format!("http://{addr}/f.xml"), None).expect_err("silence fatal");
         assert!(
-            matches!(err, FeedError::Transport(_)),
-            "Transport de transport attendu, obtenu : {err:?}"
+            matches!(err, FeedError::Unavailable),
+            "Unavailable attendu, obtenu : {err:?}"
         );
+        reset_feeds_net_policy();
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -1594,7 +1718,9 @@ mod tests {
     #[cfg(feature = "rhai")]
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_feeds_module_equivaut_a_feeds_rhai_register() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         server.mock(|when, then| {
             when.method(GET).path("/f.xml");
@@ -1682,7 +1808,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn flux_vide_rend_seen_vide_sans_erreur() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         server.mock(|when, then| {
             when.method(GET).path("/f.xml");
@@ -1696,7 +1824,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn doublon_de_guid_dans_un_flux_rend_une_entree() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         server.mock(|when, then| {
             when.method(GET).path("/f.xml");
@@ -1711,6 +1841,97 @@ mod tests {
     }
 
     // ══════════════════════════════════════════════════════════════════════
+    // Scenario « un script ne joint pas un service interne » (`src/feeds/mod.sdd`, 0.2.0)
+    // ══════════════════════════════════════════════════════════════════════
+
+    // `feed_read` / `feed_poll` visent un serveur de flux local sous la politique par défaut
+    // (adresses publiques seules) — adresse littérale, nom qui y résout, redirection vers elle :
+    // chacun échoue sans qu'aucune requête n'arrive. Avec l'adresse autorisée par la politique
+    // posée par l'hôte, la lecture réussit.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn scenario_un_script_ne_joint_pas_un_service_interne() {
+        // L'environnement du processus ne pose aucune variable `MIRYAD_FEEDS_*` (les tests ne le
+        // modifient jamais, `unsafe` interdit — motif de `feeds_mcp.rs` dans miryad-core) ; une
+        // variable posée fuiterait dans la phase « politique par défaut » ci-dessous.
+        const VARIABLES: [&str; 6] = [
+            "MIRYAD_FEEDS_ALLOWED_CIDRS",
+            "MIRYAD_FEEDS_ALLOWED_HOSTS",
+            "MIRYAD_FEEDS_DENIED_CIDRS",
+            "MIRYAD_FEEDS_MAX_BYTES",
+            "MIRYAD_FEEDS_TIMEOUT_SECS",
+            "MIRYAD_FEEDS_MAX_REDIRECTS",
+        ];
+        // Verrou : la phase « politique par défaut » ci-dessous ne doit voir AUCUNE pose
+        // concurrente — `HOST_POLICY` est un état global du module.
+        let _net = net().await;
+        set_name();
+        let faultives: Vec<&str> = VARIABLES
+            .into_iter()
+            .filter(|nom| std::env::var_os(nom).is_some())
+            .collect();
+        assert!(
+            faultives.is_empty(),
+            "l'environnement pose {} : retirez-les de l'environnement avant de lancer ces tests \
+             (leurs valeurs ne sont pas affichées ici).",
+            faultives.join(", ")
+        );
+        reset_feeds_net_policy();
+
+        let server = MockServer::start();
+        let feed = server.mock(|when, then| {
+            when.method(GET).path("/feed.xml");
+            then.status(200)
+                .header("content-type", "application/atom+xml")
+                .body(ATOM_TWO);
+        });
+        let redirect = server.mock(|when, then| {
+            when.method(GET).path("/redirect");
+            then.status(302)
+                .header("location", format!("{}/feed.xml", server.base_url()));
+        });
+        // Adresse littérale du serveur ; `localhost` résout vers elle (127.0.0.1 et ::1 d'après
+        // /etc/hosts) — les deux adresses sont privées, le nom est refusé sous la politique par
+        // défaut comme la littérale.
+        let literal = format!("http://127.0.0.1:{}/feed.xml", server.port());
+        let named = format!("http://localhost:{}/feed.xml", server.port());
+        let via_redirect = url_on(&server, "redirect");
+
+        // ── Phase 1 : politique par défaut, aucune requête ne part ────────────────
+        assert!(
+            feed_read(&literal, None).is_err(),
+            "adresse littérale privée refusée sous la politique par défaut"
+        );
+        assert!(
+            feed_poll(&literal, &FeedCursor::default()).is_err(),
+            "feed_poll refuse l'adresse littérale privée par défaut"
+        );
+        assert!(
+            feed_read(&named, None).is_err(),
+            "nom résolvant vers une adresse privée refusé par défaut"
+        );
+        assert!(
+            feed_read(&via_redirect, None).is_err(),
+            "redirection vers une adresse privée refusée par défaut"
+        );
+        assert!(
+            feed_poll(&via_redirect, &FeedCursor::default()).is_err(),
+            "feed_poll refuse la redirection vers une adresse privée par défaut"
+        );
+        feed.assert_calls(0);
+        redirect.assert_calls(0);
+
+        // ── Phase 2 : l'hôte autorise l'adresse, la lecture réussit ───────────────
+        set_feeds_net_policy(FeedsNetPolicy {
+            allowed_cidrs: vec!["127.0.0.1/32".parse().expect("préfixe CIDR valide")],
+            ..FeedsNetPolicy::default()
+        });
+        let entries = feed_read(&literal, None).expect("adresse autorisée par la politique posée");
+        assert_eq!(entries.len(), 2, "les deux entrées du flux Atom");
+        reset_feeds_net_policy();
+        feed.assert_calls(1);
+    }
+
+    // ══════════════════════════════════════════════════════════════════════
     // Scenarios « FeedClient » (mod.sdd, lot E)
     // ══════════════════════════════════════════════════════════════════════
 
@@ -1719,7 +1940,14 @@ mod tests {
     // fetch). Un second `block_on` imbriqué casserait ce test en panique ou en erreur.
     #[test]
     fn verrou_defaut_corrige_hors_runtime_rend_les_entrees() {
+        // Prise du verrou via un runtime temporaire (mutex `tokio`) : le verrou sérialise les
+        // tests réseau, mais c'est `feed_read` HORS runtime qui est testé ici.
+        let lock_runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime temporaire du verrou de test");
+        let _net = lock_runtime.block_on(net());
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         server.mock(|when, then| {
             when.method(GET).path("/f.xml");
@@ -1791,7 +2019,14 @@ mod tests {
     // le `read` async rend les entrées que `feed_read` rend sur un runtime multi-thread.
     #[test]
     fn scenario_feedclient_lit_sans_bloquer_le_runtime() {
+        // Prise du verrou via un runtime temporaire (mutex `tokio`) : c'est `FeedClient::read`
+        // sous `current_thread` qui est testé, pas le verrou.
+        let lock_runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime temporaire du verrou de test");
+        let _net = lock_runtime.block_on(net());
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         server.mock(|when, then| {
             when.method(GET).path("/f.xml");
@@ -1820,7 +2055,9 @@ mod tests {
     // passage conditionnel) par le client async et par le noyau synchrone, mêmes valeurs.
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_feedclient_poll_equivaut_a_feed_poll() {
+        let _net = net().await;
         set_name();
+        allow_loopback();
         let server = MockServer::start();
         let conditional = server.mock(|when, then| {
             when.method(GET).path("/f.xml").header("if-none-match", "\"a\"");
@@ -1855,87 +2092,36 @@ mod tests {
         conditional.assert_calls(2);
     }
 
-    // Scenario « le modèle de client porte l'authentification et ne la divulgue pas » : le modèle
-    // porte un Bearer et une URL de base INATTEIGNABLE (ignorée) ; la requête part vers l'origine
-    // du flux avec `Authorization`, et ni le Debug ni aucun message d'erreur ne montrent le secret.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn scenario_le_modele_porte_l_authentification_sans_la_divulguer() {
-        const SECRET: &str = "s3cr3t";
-        set_name();
-        let server = MockServer::start();
-        let authed = server.mock(|when, then| {
-            when.method(GET)
-                .path("/f.xml")
-                .header("authorization", "Bearer s3cr3t");
-            then.status(200).body(ATOM_TWO);
-        });
-        server.mock(|when, then| {
-            when.method(GET).path("/nope");
-            then.status(200).body("not xml");
-        });
-        server.mock(|when, then| {
-            when.method(GET).path("/boom");
-            then.status(500).body("oops");
-        });
-        let mut template = RestClient::new("http://127.0.0.1:1");
-        template.add_header_bearer(SECRET);
-        let client = FeedClient::with_rest_client(template.clone());
-
-        let entries = client
-            .read(&url_on(&server, "f.xml"), None)
-            .await
-            .expect("requête authentifiée vers l'origine du flux");
-        assert_eq!(entries.len(), 2);
-        authed.assert_calls(1);
-
-        assert!(
-            !format!("{client:?}").contains(SECRET),
-            "le Debug du FeedClient ne montre aucun en-tête"
-        );
-        let mut messages = Vec::new();
-        if let Err(e) = client.read(&url_on(&server, "nope"), None).await {
-            messages.push(format!("{e} | {e:?}"));
-        }
-        if let Err(e) = client.read(&url_on(&server, "boom"), None).await {
-            messages.push(format!("{e} | {e:?}"));
-        }
-        let dead = FeedClient::with_rest_client(template);
-        if let Err(e) = dead.read("http://127.0.0.1:1/f.xml", None).await {
-            messages.push(format!("{e} | {e:?}"));
-        }
-        assert_eq!(messages.len(), 3, "les trois échecs sont des erreurs typées");
-        for message in &messages {
-            assert!(!message.contains(SECRET), "secret dans un message : {message}");
-        }
-    }
-
     // ══════════════════════════════════════════════════════════════════════
     // Scenario « le jeton de la query ne fuit pas »
     // ══════════════════════════════════════════════════════════════════════
 
     // `mod.sdd` « Sans URL dans les erreurs » (DSD `miryad-connectors` `NFR-3`) : une URL de
-    // flux privé peut garder un jeton dans sa query. Port fermé : l'échec est un `Transport` —
-    // la seule variante porteuse d'une `reqwest::Error`, donc d'une URL — et ni son `Display`
-    // ni son `Debug` ne doivent montrer le jeton, sur les deux voies Rust.
+    // flux privé peut garder un jeton dans sa query. Sous la politique par défaut, l'adresse
+    // littérale privée est refusée avant toute requête — et tout échec de la garde est
+    // `Unavailable`, au message fixe de la garde : ni `Display` ni `Debug` ne peuvent montrer
+    // le jeton, sur les deux voies Rust.
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_le_jeton_de_la_query_ne_fuit_pas() {
         const SECRET: &str = "s3cr3t";
         const TOKEN_URL: &str = "http://127.0.0.1:1/feed?token=s3cr3t";
+        let _net = net().await;
+        reset_feeds_net_policy();
         set_name();
         // Face Rust synchrone : `feed_read` (pont `block_on` une fois).
-        let sync = feed_read(TOKEN_URL, None).expect_err("port fermé");
+        let sync = feed_read(TOKEN_URL, None).expect_err("adresse refusée par la garde");
         assert!(
-            matches!(sync, FeedError::Transport(_)),
-            "Transport attendu, obtenu : {sync:?}"
+            matches!(sync, FeedError::Unavailable),
+            "Unavailable attendu, obtenu : {sync:?}"
         );
         // Face Rust async : `FeedClient::read` (même noyau, sans pont).
         let async_face = FeedClient::new()
             .read(TOKEN_URL, None)
             .await
-            .expect_err("port fermé");
+            .expect_err("adresse refusée par la garde");
         assert!(
-            matches!(async_face, FeedError::Transport(_)),
-            "Transport attendu, obtenu : {async_face:?}"
+            matches!(async_face, FeedError::Unavailable),
+            "Unavailable attendu, obtenu : {async_face:?}"
         );
         for message in [
             sync.to_string(),
@@ -1953,6 +2139,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_le_jeton_de_la_query_ne_fuit_pas_en_script() {
         const SECRET: &str = "s3cr3t";
+        let _net = net().await;
+        reset_feeds_net_policy();
         set_name();
         let mut engine = Engine::new();
         feeds_rhai_register(&mut engine);
@@ -1963,12 +2151,28 @@ mod tests {
                  catch (err) { msg = err; } \
                  msg",
             )
-            .expect("le try rattrape l'échec de transport");
+            .expect("le try rattrape l'échec de la garde");
         assert_ne!(out, "aucune erreur", "l'appel doit échouer");
         assert!(
             !out.contains(SECRET),
             "le jeton de la query fuit dans le message de script : {out}"
         );
+    }
+
+    // « Erreur réseau unique » (décision 2027-01-02, `mod.sdd` « Erreurs ») :
+    // `FeedError::Unavailable` est une variante nue qui porte EXACTEMENT le message fixe de
+    // `FeedsError::FeedUnavailable` — jamais d'URL, d'adresse, de statut ni de corps.
+    #[test]
+    fn verrou_indisponible_message_fixe_de_la_garde() {
+        assert_eq!(
+            FeedError::Unavailable.to_string(),
+            FeedsError::FeedUnavailable.to_string()
+        );
+        assert_eq!(
+            FeedError::Unavailable.to_string(),
+            "MRD-FEEDS-002: feed unavailable"
+        );
+        assert_eq!(format!("{:?}", FeedError::Unavailable), "Unavailable");
     }
 
     #[test]

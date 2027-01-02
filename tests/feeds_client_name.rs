@@ -110,7 +110,13 @@ fn scenario_identite_non_configuree() {
     );
 
     // ── Après : le ré-export `miryad_connectors::set_client_name` posé, `feed_read` rend les
-    // entrées.
+    // entrées. Le serveur de test écoute sur 127.0.0.1 : la politique par défaut (adresses
+    // publiques seules) le refuserait — la politique posée par l'hôte autorise le loopback,
+    // comme un hôte le ferait pour un serveur de flux local.
+    miryad_connectors::feeds::set_feeds_net_policy(miryad_connectors::feeds::FeedsNetPolicy {
+        allowed_cidrs: vec!["127.0.0.1/32".parse().expect("préfixe CIDR valide")],
+        ..Default::default()
+    });
     miryad_connectors::set_client_name(|| "miryad-connectors-tests".to_string());
     let entries = feed_read(&url, None).expect("identité posée : feed_read rend les entrées");
     assert_eq!(

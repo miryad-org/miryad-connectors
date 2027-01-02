@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use crate::feeds::error::FeedsError;
+use crate::feeds::FeedsError;
 
 /// Type des plages autorisées et refusées : ré-exporté pour que l'hôte construise ses listes
 /// sans déclarer la dépendance `ipnet` lui-même (`./policy.sdd`, `Exposes`).
@@ -331,7 +331,7 @@ mod tests {
     use super::IpNet;
     use super::address_allowed;
     use super::normalize_url;
-    use crate::feeds::error::FeedsError;
+    use crate::feeds::FeedsError;
     use std::ffi::OsStr;
     use std::ffi::OsString;
     use std::net::IpAddr;

@@ -4,6 +4,40 @@ Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). API instable av
 
 ## [Unreleased]
 
+### Ajouté
+
+- `feeds` : garde réseau et analyse assainies portées depuis `miryad-core` 0.15.0 — la politique
+  réseau `FeedsNetPolicy` (plafonds, listes d'autorisation/interdiction, variables
+  `MIRYAD_FEEDS_*`), le récupérateur `Fetcher` (jugement de chaque adresse résolue à chaque saut,
+  redirections revérifiées, durée et taille bornées, une seule erreur générique `FeedUnavailable`
+  pour que les échecs ne se distinguent pas) et l'erreur `FeedsError` aux codes stables
+  `MRD-FEEDS-NNN`. La politique se pose par `set_feeds_net_policy` ou se lit de l'environnement du
+  processus par `FeedsNetPolicy::from_env` ; sans pose, le défaut n'autorise que les adresses
+  publiques.
+- `feeds-sanitize` : analyse assainie des flux (`parse_feed`, `ParsedFeed`, `ParsedEntry`) — HTML
+  neutralisé, bornes tenues, identités stables. Implique `feeds`.
+
+### Changé
+
+- `feeds` : `FeedsNetPolicy`, `IpNet`, `Fetcher`, `Resolver`, `SystemResolver`, `Validators`,
+  `FetchOutcome` et `FeedsError` deviennent publics sous `miryad_connectors::feeds`.
+- `feeds` : **rupture** — `feed_read`, `feed_poll` et `FeedClient` ne sortent plus que par le
+  récupérateur gardé `Fetcher` : plus aucune requête par `vynil-core::http`. La politique est
+  celle que l'hôte pose (`set_feeds_net_policy`), sinon les variables `MIRYAD_FEEDS_*`
+  (`FeedsNetPolicy::from_env`), sinon le défaut : adresses publiques seules, bornes par défaut.
+  Un script ne lit plus une adresse privée sans autorisation de l'hôte ; les redirections vers
+  une adresse refusée sont refusées à leur tour. Le pont `rt::block_on` et le jeton
+  d'annulation restent.
+- `feeds` : **rupture** — `FeedError::Transport` et `FeedError::Status` sont retirées : tout
+  échec du récupérateur (adresse refusée, résolution, redirection, statut, taille, délai,
+  transport) rend `FeedError::Unavailable`, au message fixe `MRD-FEEDS-002: feed unavailable` —
+  les échecs ne se distinguent plus, aucune URL, adresse ni statut n'est porté.
+
+### Retiré
+
+- `feeds` : **rupture** — `FeedClient::with_rest_client` disparaît (le client hôte est retiré :
+  chaque requête part sous la politique du module) ; `FeedClient::new()` et `Default` restent.
+
 ## [0.1.1] - 2027-01-01
 
 ### Sécurité

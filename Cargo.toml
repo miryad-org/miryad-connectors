@@ -44,7 +44,10 @@ systemone = ["dep:reqwest", "dep:serde", "dep:serde_json", "dep:thiserror", "dep
 # `FeedCursor`, `feed_read`, `feed_poll`) tient sous `feeds` seul ; la face Rhai
 # (`feeds_rhai_register`, `feeds_module`, les conversions `to_rhai_map` / `from_map`) demande
 # `feeds` + `rhai`. `vynil-core` n'est déclaré qu'avec ses seules features `http` et `rt` —
-# jamais sa feature `feeds` (src/feeds/mod.sdd).
+# jamais sa feature `feeds` (src/feeds/mod.sdd). Depuis 0.2.0, la garde réseau portée depuis
+# miryad-core (`src/feeds/policy.sdd`, `src/feeds/fetch.sdd`) : `ipnet` juge les adresses,
+# `async-trait` porte le trait `Resolver`, `tokio` (`net`, `time`) résout les noms et borne la
+# durée d'une récupération.
 feeds = [
     "dep:vynil-core",
     "vynil-core/http",
@@ -58,7 +61,17 @@ feeds = [
     "dep:thiserror",
     "dep:tracing",
     "dep:url",
+    "dep:ipnet",
+    "dep:async-trait",
+    "dep:tokio",
+    "tokio/net",
+    "tokio/time",
 ]
+# Analyse assainie des flux portée depuis miryad-core (`src/feeds/parse.sdd`, amendement
+# 2026-11-30) : `feed-rs/sanitize` borne le HTML tiers à l'analyse et `ammonia` (la majeure
+# qu'exige `feed-rs`, une seule version au graphe) l'assainit une seconde fois avant le
+# stockage. Implique `feeds` : l'analyse n'a pas de sens hors du lecteur de flux.
+feeds-sanitize = ["feeds", "dep:ammonia", "feed-rs/sanitize"]
 # Noyau de lecture PARTAGÉ de Prometheus et Loki (src/observability/query_client.sdd), décision 2026-11-20
 # « Rust first » : ses types sont publics, ce n'est plus un noyau interne. `vynil-core` n'est
 # déclaré qu'avec ses seules features `http` et `rt` — jamais ses features `query_client`,
@@ -116,8 +129,8 @@ tracing = { version = "0.1", optional = true }
 # stablediffusion (src/stablediffusion/mod.sdd) : encodage/décodage des données d'image ; la
 # version 0.22 s'aligne sur le `base64` déjà porté par `reqwest`.
 base64 = { version = "0.22", optional = true }
-# feeds (src/feeds/mod.sdd) : `vynil-core` fournit la seule voie réseau (`http::RestClient`) et le
-# pont async → sync (`rt::block_on`) ; `feed-rs` 3.1 lit les flux, `sha2`/`hex` dérivent les
+# feeds (src/feeds/mod.sdd) : `vynil-core` fournit le pont async → sync (`rt::block_on`) et
+# l'identité client (`set_client_name`) ; `feed-rs` 3.1 lit les flux, `sha2`/`hex` dérivent les
 # guid sans guid, `url` parse l'URL du flux, `chrono` porte `DateTimeHandler` (face Rhai).
 vynil-core = { version = "0.11", default-features = false, optional = true }
 feed-rs = { version = "3.1", optional = true }
@@ -125,18 +138,28 @@ chrono = { version = "0.4", optional = true }
 hex = { version = "0.4", optional = true }
 sha2 = { version = "0.11", optional = true }
 url = { version = "2", optional = true }
+# Garde réseau et analyse assainies portées depuis miryad-core (`src/feeds/policy.sdd`,
+# `src/feeds/fetch.sdd`, `src/feeds/parse.sdd`) : `ipnet` juge la nature publique/privée des
+# adresses, `async-trait` porte le trait `Resolver` du récupérateur, `ammonia` assainit le HTML
+# tiers gardé par l'analyse (feature `feeds-sanitize`).
+ipnet = { version = "2", optional = true }
+async-trait = { version = "0.1", optional = true }
+ammonia = { version = "4.2", optional = true }
 # query_client (src/observability/query_client.sdd) : `tokio` porte l'échéance `time::timeout`, le pont
 # `task::spawn_blocking` de `run_blocking` et — pour qu'un appel hors de tout runtime tienne son
 # propre runtime multi-thread (`Must` « Sans runtime tokio courant ») — `rt-multi-thread`.
 # `rustls-pki-types` valide le CA serveur à la construction du client (même pré-validation que
-# `vynil-core` `http`).
+# `vynil-core` `http`). Depuis 0.2.0, `feeds` le tire aussi (`tokio/net` : résolution des noms
+# de la garde réseau, `tokio/time` : échéance d'une récupération — src/feeds/fetch.sdd).
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "time"], optional = true }
 rustls-pki-types = { version = "1.15", optional = true }
 rhai = { version = "1.23.3", features = ["serde"], optional = true }
 
 [dev-dependencies]
 axum = "0.8"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }
+# `io-util` : lecture/écriture des serveurs TCP manuels des tests de la garde réseau
+# (src/feeds/fetch.rs, portés depuis miryad-core).
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }
 # Serveurs de mock des tests de src/feeds/mod.rs (réseau local uniquement).
 httpmock = "0.9"
 # Round-trip serde du test `feed_entry_se_serialise_en_forme_normalisee` (src/feeds/mod.rs).

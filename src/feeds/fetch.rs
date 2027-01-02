@@ -20,7 +20,7 @@ use reqwest::header::IF_NONE_MATCH;
 use reqwest::header::LAST_MODIFIED;
 use reqwest::header::LOCATION;
 
-use crate::feeds::error::FeedsError;
+use crate::feeds::FeedsError;
 use crate::feeds::policy::FeedsNetPolicy;
 use crate::feeds::policy::address_allowed;
 use crate::feeds::policy::normalize_url;
@@ -28,14 +28,14 @@ use crate::feeds::policy::normalize_url;
 /// Résolution des noms d'hôtes (`./fetch.sdd`, `Exposes`) : la garde réseau juge ce que le
 /// résolveur rend avant toute connexion ; les tests posent un résolveur factice.
 #[async_trait]
-pub(crate) trait Resolver: Send + Sync {
+pub trait Resolver: Send + Sync {
     /// Rend les adresses auxquelles `host` joignable sur `port` se résout ; erreur si la
     /// résolution échoue.
     async fn resolve(&self, host: &str, port: u16) -> std::io::Result<Vec<IpAddr>>;
 }
 
 /// Le `Resolver` de production : `tokio::net::lookup_host` (`./fetch.sdd`, `Exposes`).
-pub(crate) struct SystemResolver;
+pub struct SystemResolver;
 
 #[async_trait]
 impl Resolver for SystemResolver {
@@ -48,7 +48,7 @@ impl Resolver for SystemResolver {
 /// Récupérateur HTTP sous garde (`./fetch.sdd`) : politique + résolveur. `Clone` ; un client
 /// HTTP neuf est construit à chaque saut, jamais réutilisé (`Must not`).
 #[derive(Clone)]
-pub(crate) struct Fetcher {
+pub struct Fetcher {
     policy: FeedsNetPolicy,
     resolver: Arc<dyn Resolver>,
 }
@@ -56,16 +56,16 @@ pub(crate) struct Fetcher {
 /// Validateurs conditionnels (`FR-6`) : `ETag` et `Last-Modified` lus à une récupération et
 /// renvoyés à la suivante.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Validators {
+pub struct Validators {
     /// Valeur de l'en-tête `ETag` (au plus 1024 octets, absente sinon).
-    pub(crate) etag: Option<String>,
+    pub etag: Option<String>,
     /// Valeur de l'en-tête `Last-Modified` (au plus 128 octets, absente sinon).
-    pub(crate) last_modified: Option<String>,
+    pub last_modified: Option<String>,
 }
 
 /// Issue d'une récupération (`./fetch.sdd`, `Exposes`).
 #[derive(Debug)]
-pub(crate) enum FetchOutcome {
+pub enum FetchOutcome {
     /// `304` : rien à lire, les validateurs étaient à jour.
     NotModified,
     /// Contenu brut dans les plafonds, et les validateurs lus dans la réponse.
@@ -83,8 +83,20 @@ const ACCEPT_FEEDS: &str = concat!(
     "application/xml, text/xml;q=0.9, */*;q=0.1"
 );
 
-/// `User-Agent` de la crate : `miryad-core/<version>` (`./fetch.sdd`, `Must`).
-const USER_AGENT: &str = concat!("miryad-core/", env!("CARGO_PKG_VERSION"));
+/// `User-Agent` par défaut de la crate : `miryad-connectors/<version>` (`./fetch.sdd`, `Must`).
+const DEFAULT_USER_AGENT: &str = concat!("miryad-connectors/", env!("CARGO_PKG_VERSION"));
+
+/// Le `User-Agent` de la requête (`./fetch.sdd`, `Must`) : le nom de client que l'hôte a posé
+/// par `vynil_core::set_client_name` — c'est ainsi que l'hôte le fixe —, sinon
+/// `miryad-connectors/<version>`. Le nom n'est jamais lu tant que l'hôte ne l'a pas posé
+/// (`get_client_name` panique sans identité).
+fn user_agent() -> String {
+    if vynil_core::client_name_is_set() {
+        vynil_core::get_client_name()
+    } else {
+        DEFAULT_USER_AGENT.to_string()
+    }
+}
 
 /// Budget du rendu de l'en-tête `ETag` : 1024 octets au plus, absent s'il déborde.
 const MAX_ETAG_BYTES: usize = 1024;
@@ -97,7 +109,7 @@ const REDIRECT_STATUSES: [u16; 5] = [301, 302, 303, 307, 308];
 
 impl Fetcher {
     /// Construit un récupérateur : politique jugée à chaque saut, résolveur partagé.
-    pub(crate) fn new(policy: FeedsNetPolicy, resolver: Arc<dyn Resolver>) -> Self {
+    pub fn new(policy: FeedsNetPolicy, resolver: Arc<dyn Resolver>) -> Self {
         Self { policy, resolver }
     }
 
@@ -109,7 +121,7 @@ impl Fetcher {
     /// Rend toujours `FeedsError::FeedUnavailable` en échec (`./fetch.sdd`, `Raises`) :
     /// adresse refusée, résolution en échec, redirection refusée ou trop longue, statut
     /// inattendu, taille ou durée dépassées, panne de transport (`DEC-9`).
-    pub(crate) async fn fetch(
+    pub async fn fetch(
         &self,
         url: &reqwest::Url,
         validators: &Validators,
@@ -296,7 +308,7 @@ impl Fetcher {
         let Ok(client) = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
-            .user_agent(USER_AGENT)
+            .user_agent(user_agent())
             .resolve_to_addrs(&host, &addresses)
             .build()
         else {
@@ -321,7 +333,7 @@ fn header_bounded(headers: &HeaderMap, name: HeaderName, budget: usize) -> Optio
 #[cfg(test)]
 mod tests {
     use super::{FetchOutcome, Fetcher, Resolver, Validators};
-    use crate::feeds::error::FeedsError;
+    use crate::feeds::FeedsError;
     use crate::feeds::policy::{FeedsNetPolicy, IpNet};
     use async_trait::async_trait;
     use std::collections::BTreeSet;
@@ -928,7 +940,7 @@ mod tests {
 
     impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CaptureLayer {
         fn on_event(&self, event: &tracing::Event<'_>, _ctx: tracing_subscriber::layer::Context<'_, S>) {
-            if !event.metadata().target().starts_with("miryad_core") {
+            if !event.metadata().target().starts_with("miryad_connectors") {
                 return;
             }
             let mut visitor = MessageVisitor::default();
@@ -965,10 +977,20 @@ mod tests {
     fn capture_traces() -> (tracing::subscriber::DefaultGuard, CapturedTraces) {
         use tracing_subscriber::layer::SubscriberExt as _;
 
+        // Tant qu'un seul répartiteur est enregistré, `tracing-core` calcule l'intérêt d'un
+        // callsite auprès du seul défaut DU FIL QUI LE DÉCOUVRE : deux répartiteurs inertes
+        // vivent aussi longtemps que le processus et interdisent ce raccourci, sans rien
+        // installer en global (même motif que le `test_capture` des tests de `./mod.rs`, repris
+        // de `vynil-core` ; c'est le rôle du module privé `test_trace` de miryad-core, issue
+        // #117).
+        static INERT: std::sync::OnceLock<[tracing::Dispatch; 2]> = std::sync::OnceLock::new();
+        INERT.get_or_init(|| {
+            std::array::from_fn(|_| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()))
+        });
         let captured = CapturedTraces::default();
         let subscriber =
             tracing_subscriber::registry::Registry::default().with(CaptureLayer(Arc::clone(&captured.0)));
-        let guard = crate::test_trace::set_default(subscriber);
+        let guard = tracing::subscriber::set_default(subscriber);
         (guard, captured)
     }
 }

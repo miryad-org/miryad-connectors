@@ -5,7 +5,7 @@
 use chrono::{DateTime, Utc};
 use feed_rs::model::{Content, Entry, Link, Text};
 
-use crate::feeds::error::FeedsError;
+use crate::feeds::FeedsError;
 
 /// Titre de flux ou d'entrée : borné à 1024 octets sur une frontière de caractère
 /// (`./parse.sdd`, `Must`).
@@ -19,37 +19,37 @@ const MAX_LINK_BYTES: usize = 2048;
 
 /// Un flux analysé : titre rendu et entrées bornées, dédoublonnées, dans l'ordre du document.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ParsedFeed {
+pub struct ParsedFeed {
     /// Titre du flux, rendu comme texte, borné à 1024 octets.
-    pub(crate) title: Option<String>,
+    pub title: Option<String>,
     /// Entrées : au plus `max_entries`, sans doublon d'identité, ordre du document conservé.
-    pub(crate) entries: Vec<ParsedEntry>,
+    pub entries: Vec<ParsedEntry>,
 }
 
 /// Une entrée analysée, prête à stocker. `identity` est un SHA-256 hexadécimal (64 caractères),
 /// stable d'une lecture à l'autre (`./parse.sdd`, `Exposes`).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ParsedEntry {
+pub struct ParsedEntry {
     /// Identité stable : `guid:<id>`, sinon `link:<lien retenu>`, sinon `content:` suivi du
     /// titre, du résumé, du contenu et de la date de publication séparés par un octet nul.
-    pub(crate) identity: String,
+    pub identity: String,
     /// Titre rendu comme texte, jamais échappé, borné à 1024 octets (`OI-9`, `OI-12`).
-    pub(crate) title: Option<String>,
+    pub title: Option<String>,
     /// Lien retenu : le premier sans `rel` ou de `rel="alternate"`, sinon le premier ; `http`
     /// ou `https` seulement, 2048 octets au plus ; nuls retirés avant la garde (`OI-9`).
-    pub(crate) link: Option<String>,
+    pub link: Option<String>,
     /// Nom du premier auteur, borné à 512 octets, nuls retirés (`OI-9`).
-    pub(crate) author: Option<String>,
+    pub author: Option<String>,
     /// Résumé en HTML sûr : un texte `text/plain` est échappé, les autres types passent par
     /// `ammonia::clean` (réglage par défaut), nuls retirés (`OI-9`).
-    pub(crate) summary: Option<String>,
+    pub summary: Option<String>,
     /// Contenu en HTML sûr : gardé seulement s'il est `text/html` ou `application/xhtml+xml`,
     /// assaini par `ammonia::clean` (réglage par défaut), nuls retirés (`OI-9`).
-    pub(crate) content: Option<String>,
+    pub content: Option<String>,
     /// Date de publication, si le document en porte une.
-    pub(crate) published_at: Option<DateTime<Utc>>,
+    pub published_at: Option<DateTime<Utc>>,
     /// Date de dernière modification, si le document en porte une.
-    pub(crate) updated_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<DateTime<Utc>>,
 }
 
 /// Analyse les octets bruts d'un document de flux (`./parse.sdd`, `Exposes`). L'URL du flux sert
@@ -57,11 +57,12 @@ pub(crate) struct ParsedEntry {
 /// d'identifiant de `feed-rs` est neutralisé (il rend la chaîne vide, sinon ses dérivés de lien,
 /// titre ou UUID reproposeraient l'entrée à chaque lecture). Un document non reconnu rend
 /// `FeedUnavailable` (`002`) ; un flux sans entrée est valide.
-pub(crate) fn parse_feed(
-    body: &[u8],
-    url: &reqwest::Url,
-    max_entries: usize,
-) -> Result<ParsedFeed, FeedsError> {
+///
+/// # Errors
+///
+/// Rend [`FeedsError::FeedUnavailable`] (`MRD-FEEDS-002`) : tout document que l'analyse ne rend
+/// pas un flux, erreur générique unique (`./parse.sdd`, `Raises`).
+pub fn parse_feed(body: &[u8], url: &reqwest::Url, max_entries: usize) -> Result<ParsedFeed, FeedsError> {
     // `./parse.sdd`, `Must` : base = URL du flux (liens relatifs), assainissement activé,
     // générateur d'identifiant neutralisé (`DEC-8` : celui de `feed-rs` dérive du lien et du
     // titre ou tire un UUID, ce qui reproposerait l'entrée à chaque lecture).
