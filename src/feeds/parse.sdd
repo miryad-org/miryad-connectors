@@ -12,12 +12,12 @@ Can modify:
   /Cargo.toml, /Cargo.lock — la dépendance `ammonia` et la ligne de feature `feeds` (amendement 2026-11-30 de /tooling.sdd)
 
 References:
-  /dsd/miryad-core/feeds.md — `FR-6`, `DEC-8` ; ./error.sdd — `FeedUnavailable` (`002`)
+  /dsd/miryad-core/feeds.md — `FR-6`, `DEC-8` ; ./mod.rs — `FeedsError`
 
 Exposes:
-  `pub(crate) struct ParsedFeed { title: Option<String>, entries: Vec<ParsedEntry> }`.
-  `pub(crate) struct ParsedEntry { identity: String, title: Option<String>, link: Option<String>, author: Option<String>, summary: Option<String>, content: Option<String>, published_at: Option<DateTimeUtc>, updated_at: Option<DateTimeUtc> }` — `Clone`, `Debug`, `PartialEq`.
-  `pub(crate) fn parse_feed(body: &[u8], url: &reqwest::Url, max_entries: usize) -> Result<ParsedFeed, FeedsError>`.
+  `pub struct ParsedFeed { title: Option<String>, entries: Vec<ParsedEntry> }`.
+  `pub struct ParsedEntry { identity: String, title: Option<String>, link: Option<String>, author: Option<String>, summary: Option<String>, content: Option<String>, published_at: Option<DateTimeUtc>, updated_at: Option<DateTimeUtc> }` — `Clone`, `Debug`, `PartialEq`.
+  `pub fn parse_feed(body: &[u8], url: &reqwest::Url, max_entries: usize) -> Result<ParsedFeed, FeedsError>`.
 
 Must:
   0.2.0 : porté depuis miryad-core 0.15.0 (`src/feeds/parse.sdd`), sous la feature `feeds-sanitize` (`ammonia`, `feed-rs/sanitize`). L'identité des entrées est **inchangée au bit près** : des entrées sont déjà en base chez les hôtes. Les éléments deviennent publics.
@@ -43,7 +43,7 @@ Raises:
   `FeedsError::FeedUnavailable`.
 
 Depends on:
-  ./error.sdd, @feed_rs, @ammonia, @sha2, @hex.
+  ./mod.sdd, @feed_rs, @ammonia, @sha2, @hex.
 
 Tasks:
   [ ] 0.2.0 portage depuis miryad-core avec ses tests.

@@ -4,6 +4,8 @@ Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). API instable av
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-02
+
 ### Ajouté
 
 - `feeds` : garde réseau et analyse assainies portées depuis `miryad-core` 0.15.0 — la politique
@@ -32,6 +34,11 @@ Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). API instable av
   échec du récupérateur (adresse refusée, résolution, redirection, statut, taille, délai,
   transport) rend `FeedError::Unavailable`, au message fixe `MRD-FEEDS-002: feed unavailable` —
   les échecs ne se distinguent plus, aucune URL, adresse ni statut n'est porté.
+- `feeds` : **rupture** — une URL portant un nom d'utilisateur ou un mot de passe est refusée
+  avant toute requête (`FEED-001`) ; les variables `HTTP_PROXY` et `HTTPS_PROXY` sont ignorées
+  pour les flux : chaque saut part en direct vers les adresses jugées, sans mandataire.
+- `feeds` : **rupture** — bornes par défaut de la garde réseau : corps plafonné à 2 Mio
+  (2 097 152 octets), récupération bornée à 10 secondes, 3 redirections suivies au plus.
 
 ### Retiré
 

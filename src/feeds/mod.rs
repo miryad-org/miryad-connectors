@@ -1210,6 +1210,53 @@ mod tests {
         addr
     }
 
+    /// Écouteur de sonde lié sur l'adresse REFUSÉE d'une cible (par exemple `127.0.0.2:0` —
+    /// sous Linux toute la plage `127.0.0.0/8` est locale) : il compte TOUTE connexion qui y
+    /// arriverait. La preuve que la garde n'a jamais contacté la cible : si le récupérateur
+    /// avait laissé passer la requête, le compteur bougerait. Le fil reste bloqué sur
+    /// `accept` (aucune connexion n'est attendue) ; il meurt avec le processus de test.
+    fn probe_server(bind: &str) -> (std::net::SocketAddr, Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = TcpListener::bind(bind).expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&connections);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if let Ok(mut stream) = stream {
+                    let mut buf = [0_u8; 4096];
+                    let _ = stream.read(&mut buf);
+                }
+            }
+        });
+        (addr, connections)
+    }
+
+    /// Les six variables `MIRYAD_FEEDS_*` de la garde (`./policy.rs`) et le contrôle
+    /// d'absence : l'environnement du processus n'en pose AUCUNE (les tests ne le modifient
+    /// jamais, `unsafe` interdit — motif de `feeds_mcp.rs` dans miryad-core) ; une variable
+    /// posée fuiterait dans les tests qui lisent le repli « aucune politique posée ».
+    fn assert_no_feeds_env_vars() {
+        const VARIABLES: [&str; 6] = [
+            "MIRYAD_FEEDS_ALLOWED_CIDRS",
+            "MIRYAD_FEEDS_ALLOWED_HOSTS",
+            "MIRYAD_FEEDS_DENIED_CIDRS",
+            "MIRYAD_FEEDS_MAX_BYTES",
+            "MIRYAD_FEEDS_TIMEOUT_SECS",
+            "MIRYAD_FEEDS_MAX_REDIRECTS",
+        ];
+        let faultives: Vec<&str> = VARIABLES
+            .into_iter()
+            .filter(|nom| std::env::var_os(nom).is_some())
+            .collect();
+        assert!(
+            faultives.is_empty(),
+            "l'environnement pose {} : retirez-les de l'environnement avant de lancer ces tests \
+             (leurs valeurs ne sont pas affichées ici).",
+            faultives.join(", ")
+        );
+    }
+
     // Navigation des sorties de script côté Rust : Dynamic ne s'indexe pas en Rust.
     #[cfg(feature = "rhai")]
     fn key(v: &Dynamic, k: &str) -> Dynamic {
@@ -1845,36 +1892,21 @@ mod tests {
     // ══════════════════════════════════════════════════════════════════════
 
     // `feed_read` / `feed_poll` visent un serveur de flux local sous la politique par défaut
-    // (adresses publiques seules) — adresse littérale, nom qui y résout, redirection vers elle :
-    // chacun échoue sans qu'aucune requête n'arrive. Avec l'adresse autorisée par la politique
-    // posée par l'hôte, la lecture réussit.
+    // (adresses publiques seules) — adresse littérale et nom qui y résout : chacun échoue en
+    // `FeedError::Unavailable`, sans qu'aucune requête n'arrive. Sous une politique où l'hôte
+    // autorise cette adresse, la lecture ET le sondage réussissent. Redirection depuis une
+    // origine autorisée vers une adresse refusée (cible `127.0.0.2`, portée dans
+    // `denied_cidrs` — origine et cible distinguables par la politique) : refusée sans que la
+    // cible ne soit jamais contactée — l'écouteur de sonde lié sur `127.0.0.2` compte toute
+    // connexion qui y arriverait.
     #[tokio::test(flavor = "multi_thread")]
     async fn scenario_un_script_ne_joint_pas_un_service_interne() {
-        // L'environnement du processus ne pose aucune variable `MIRYAD_FEEDS_*` (les tests ne le
-        // modifient jamais, `unsafe` interdit — motif de `feeds_mcp.rs` dans miryad-core) ; une
-        // variable posée fuiterait dans la phase « politique par défaut » ci-dessous.
-        const VARIABLES: [&str; 6] = [
-            "MIRYAD_FEEDS_ALLOWED_CIDRS",
-            "MIRYAD_FEEDS_ALLOWED_HOSTS",
-            "MIRYAD_FEEDS_DENIED_CIDRS",
-            "MIRYAD_FEEDS_MAX_BYTES",
-            "MIRYAD_FEEDS_TIMEOUT_SECS",
-            "MIRYAD_FEEDS_MAX_REDIRECTS",
-        ];
-        // Verrou : la phase « politique par défaut » ci-dessous ne doit voir AUCUNE pose
-        // concurrente — `HOST_POLICY` est un état global du module.
+        // L'environnement du processus ne pose aucune variable `MIRYAD_FEEDS_*` ; la phase
+        // « politique par défaut » ci-dessous ne doit voir AUCUNE pose concurrente non plus :
+        // `HOST_POLICY` est un état global du module.
         let _net = net().await;
         set_name();
-        let faultives: Vec<&str> = VARIABLES
-            .into_iter()
-            .filter(|nom| std::env::var_os(nom).is_some())
-            .collect();
-        assert!(
-            faultives.is_empty(),
-            "l'environnement pose {} : retirez-les de l'environnement avant de lancer ces tests \
-             (leurs valeurs ne sont pas affichées ici).",
-            faultives.join(", ")
-        );
+        assert_no_feeds_env_vars();
         reset_feeds_net_policy();
 
         let server = MockServer::start();
@@ -1884,51 +1916,145 @@ mod tests {
                 .header("content-type", "application/atom+xml")
                 .body(ATOM_TWO);
         });
-        let redirect = server.mock(|when, then| {
-            when.method(GET).path("/redirect");
-            then.status(302)
-                .header("location", format!("{}/feed.xml", server.base_url()));
-        });
         // Adresse littérale du serveur ; `localhost` résout vers elle (127.0.0.1 et ::1 d'après
         // /etc/hosts) — les deux adresses sont privées, le nom est refusé sous la politique par
         // défaut comme la littérale.
         let literal = format!("http://127.0.0.1:{}/feed.xml", server.port());
         let named = format!("http://localhost:{}/feed.xml", server.port());
-        let via_redirect = url_on(&server, "redirect");
 
         // ── Phase 1 : politique par défaut, aucune requête ne part ────────────────
+        let err = feed_read(&literal, None)
+            .expect_err("adresse littérale privée refusée sous la politique par défaut");
         assert!(
-            feed_read(&literal, None).is_err(),
-            "adresse littérale privée refusée sous la politique par défaut"
+            matches!(err, FeedError::Unavailable),
+            "Unavailable attendu, obtenu : {err:?}"
         );
+        let err = feed_poll(&literal, &FeedCursor::default())
+            .expect_err("feed_poll refuse l'adresse littérale privée par défaut");
         assert!(
-            feed_poll(&literal, &FeedCursor::default()).is_err(),
-            "feed_poll refuse l'adresse littérale privée par défaut"
+            matches!(err, FeedError::Unavailable),
+            "Unavailable attendu, obtenu : {err:?}"
         );
+        let err =
+            feed_read(&named, None).expect_err("nom résolvant vers une adresse privée refusé par défaut");
         assert!(
-            feed_read(&named, None).is_err(),
-            "nom résolvant vers une adresse privée refusé par défaut"
+            matches!(err, FeedError::Unavailable),
+            "Unavailable attendu, obtenu : {err:?}"
         );
+        let err = feed_poll(&named, &FeedCursor::default())
+            .expect_err("feed_poll refuse le nom résolvant vers une adresse privée par défaut");
         assert!(
-            feed_read(&via_redirect, None).is_err(),
-            "redirection vers une adresse privée refusée par défaut"
-        );
-        assert!(
-            feed_poll(&via_redirect, &FeedCursor::default()).is_err(),
-            "feed_poll refuse la redirection vers une adresse privée par défaut"
+            matches!(err, FeedError::Unavailable),
+            "Unavailable attendu, obtenu : {err:?}"
         );
         feed.assert_calls(0);
-        redirect.assert_calls(0);
 
-        // ── Phase 2 : l'hôte autorise l'adresse, la lecture réussit ───────────────
+        // ── Phase 2 : l'hôte autorise l'adresse, la lecture et le sondage réussissent ──
         set_feeds_net_policy(FeedsNetPolicy {
             allowed_cidrs: vec!["127.0.0.1/32".parse().expect("préfixe CIDR valide")],
             ..FeedsNetPolicy::default()
         });
         let entries = feed_read(&literal, None).expect("adresse autorisée par la politique posée");
         assert_eq!(entries.len(), 2, "les deux entrées du flux Atom");
+        let polled =
+            feed_poll(&literal, &FeedCursor::default()).expect("feed_poll autorisé par la politique posée");
+        assert_eq!(polled.status, PollStatus::New);
+        assert_eq!(
+            polled.entries.len(),
+            2,
+            "les deux entrées du flux au premier passage"
+        );
+        feed.assert_calls(2);
+
+        // ── Phase 3 : redirection depuis une origine autorisée vers une adresse refusée ──
+        // Origine (`127.0.0.1`, dans `allowed_cidrs`) et cible (`127.0.0.2`, dans
+        // `denied_cidrs`) sont distinguables par la politique. L'écouteur de sonde lié sur
+        // `127.0.0.2` compte toute connexion qui y arriverait : la garde doit refuser la
+        // redirection sans jamais contacter la cible.
+        let (probe, probe_connections) = probe_server("127.0.0.2:0");
+        let vers_interne = server.mock(|when, then| {
+            when.method(GET).path("/vers-interne");
+            then.status(302)
+                .header("location", format!("http://127.0.0.2:{}/feed.xml", probe.port()));
+        });
+        set_feeds_net_policy(FeedsNetPolicy {
+            allowed_cidrs: vec!["127.0.0.1/32".parse().expect("préfixe CIDR valide")],
+            denied_cidrs: vec!["127.0.0.2/32".parse().expect("préfixe CIDR valide")],
+            ..FeedsNetPolicy::default()
+        });
+        let err = feed_read(&url_on(&server, "vers-interne"), None)
+            .expect_err("redirection vers l'adresse refusée : refusée");
+        assert!(
+            matches!(err, FeedError::Unavailable),
+            "Unavailable attendu, obtenu : {err:?}"
+        );
+        let err = feed_poll(&url_on(&server, "vers-interne"), &FeedCursor::default())
+            .expect_err("feed_poll refuse la redirection vers l'adresse refusée");
+        assert!(
+            matches!(err, FeedError::Unavailable),
+            "Unavailable attendu, obtenu : {err:?}"
+        );
+        assert_eq!(
+            probe_connections.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "aucune requête ne doit arriver à la cible refusée : la sonde liée sur 127.0.0.2 \
+             n'a rien entendu"
+        );
+        vers_interne.assert_calls(2);
         reset_feeds_net_policy();
-        feed.assert_calls(1);
+    }
+
+    // Repli quand aucune politique n'est posée (`src/feeds/mod.sdd`, `Must` 0.2.0) : `HOST_POLICY`
+    // laissée à `None`, `resolve_policy` retombe sur `FeedsNetPolicy::from_env` — l'environnement
+    // du processus, que ces tests ne modifient jamais (`unsafe` interdit ; la sémantique « une
+    // variable posée remplace la valeur reçue » est verrouillée par les tests `with_env` de
+    // `./policy.rs`). Environnement propre — aucune variable `MIRYAD_FEEDS_*` —, le repli rend le
+    // défaut : adresses publiques seules, bornes par défaut. Une politique posée par l'hôte, elle,
+    // prime : c'est elle qui est rendue telle quelle.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn resolve_policy_sans_politique_posee_tombe_sur_lenvironnement_puis_le_defaut() {
+        let _net = net().await;
+        assert_no_feeds_env_vars();
+        reset_feeds_net_policy();
+        let policy = resolve_policy().expect("environnement propre : le repli ne peut pas échouer");
+        assert_eq!(
+            policy,
+            FeedsNetPolicy::default(),
+            "aucune politique posée, aucune variable : le défaut s'applique"
+        );
+        set_feeds_net_policy(FeedsNetPolicy {
+            timeout_secs: 7,
+            ..FeedsNetPolicy::default()
+        });
+        let posed = resolve_policy().expect("politique posée : la lecture n'échoue pas");
+        assert_eq!(
+            posed.timeout_secs, 7,
+            "la politique posée prime sur l'environnement et le défaut"
+        );
+        reset_feeds_net_policy();
+    }
+
+    // Le `User-Agent` reçu est le nom posé par `set_client_name` (`./fetch.sdd`, `Must` : « le
+    // `User-Agent` est le nom de client posé par `set_client_name` »). `set_name` pose
+    // « vynil-core-tests » — le nom que tout test de ce binaire pose (le premier posé gagne :
+    // `vynil-core` garde la première identité, `OnceLock`). Le mock exige exactement cet
+    // en-tête : une requête portant autre chose ne matcherait pas et ne serait pas comptée.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn scenario_user_agent_recu_est_le_nom_pos_par_set_client_name() {
+        let _net = net().await;
+        set_name();
+        allow_loopback();
+        let server = MockServer::start();
+        let avec_le_nom = server.mock(|when, then| {
+            when.method(GET)
+                .path("/f.xml")
+                .header("user-agent", "vynil-core-tests");
+            then.status(200).body(ATOM_TWO);
+        });
+        let entries = feed_read(&url_on(&server, "f.xml"), None)
+            .expect("la requête portant le nom posé matche le mock qui l'exige");
+        assert_eq!(entries.len(), 2, "les deux entrées du flux Atom");
+        avec_le_nom.assert_calls(1);
     }
 
     // ══════════════════════════════════════════════════════════════════════

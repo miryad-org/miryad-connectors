@@ -9,15 +9,15 @@ Owns:
   ./policy.rs
 
 References:
-  /dsd/miryad-core/feeds.md — `FR-5`, `FR-10`, `DEC-2`, `DEC-6`, `AC-5`, `AC-9` ; ./fetch.sdd, ./subscriptions.sdd — appelants ; ./error.sdd — `001`, `004`
+  /dsd/miryad-core/feeds.md — `FR-5`, `FR-10`, `DEC-2`, `DEC-6`, `AC-5`, `AC-9` ; ./fetch.sdd, ./mod.sdd — appelants ; ./mod.sdd — `001`, `004`
 
 Exposes:
   `pub use ipnet::IpNet;` — l'hôte construit les listes sans déclarer la dépendance.
   `FeedsNetPolicy` — `pub struct { allowed_cidrs: Vec<ipnet::IpNet>, allowed_hosts: BTreeSet<String>, denied_cidrs: Vec<ipnet::IpNet>, max_bytes: usize, timeout_secs: u64, max_redirects: u8 }`, `Clone`, `Debug`, `PartialEq`, `Eq`.
     `Default` : listes vides, `2_097_152`, `10`, `3`.
   `FeedsNetPolicy::with_env(self, lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<Self, FeedsError>` — applique les variables, puis valide.
-  `pub(crate) fn normalize_url(raw: &str) -> Result<reqwest::Url, FeedsError>`.
-  `pub(crate) fn address_allowed(policy: &FeedsNetPolicy, host: &str, address: IpAddr) -> bool`.
+  `pub fn normalize_url(raw: &str) -> Result<reqwest::Url, FeedsError>`.
+  `pub fn address_allowed(policy: &FeedsNetPolicy, host: &str, address: IpAddr) -> bool`.
 
 Must:
   0.2.0 : porté depuis miryad-core 0.15.0 (`src/feeds/policy.sdd`). Les éléments deviennent publics sous `miryad_connectors::feeds` ; `InvalidUrl` et `InvalidConfig` sont des variantes de l'erreur de ce module, aux mêmes messages fixes. La politique par défaut n'autorise que les adresses publiques.
@@ -37,7 +37,7 @@ Raises:
   `FeedsError::InvalidUrl`, `FeedsError::InvalidConfig`.
 
 Depends on:
-  ./error.sdd, @ipnet, @reqwest::Url.
+  ./mod.sdd, @ipnet, @reqwest::Url.
 
 Tasks:
   [ ] 0.2.0 portage depuis miryad-core avec ses tests.

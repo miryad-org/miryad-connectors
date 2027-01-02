@@ -25,6 +25,9 @@ References:
     d'annulation), `error_chain`, `chrono::DateTimeHandler` (sous `rhai`)
 
 Must:
+  `FeedsError` : `InvalidUrl`, `FeedUnavailable` (`MRD-FEEDS-002`), `InvalidConfig` (`MRD-FEEDS-004`) ; codes et messages
+    de miryad-core 0.15.0. Dans `FeedError`, une URL refusée à la normalisation rend `Invalid`, une configuration
+    illisible rend `Other`.
   0.2.0, **garde réseau** (./policy.sdd, ./fetch.sdd) : `feed_read`, `feed_poll` et @FeedClient ne sortent que par @Fetcher ;
     plus aucune requête par `vynil-core::http`. La politique est celle que l'hôte pose (`set_feeds_net_policy`, ou à défaut
     les variables `MIRYAD_FEEDS_*` lues par `FeedsNetPolicy::from_env`), sinon le défaut : adresses publiques seules, bornes
@@ -99,7 +102,7 @@ Must not:
   Sortir sur le réseau autrement que par @Fetcher.
 
 Exposes:
-  `FeedEntry`, `FeedCursor`, `FeedPollResult`, `PollStatus`, `FeedError`, `FeedsError`, `FeedClient`, `FeedsNetPolicy`, `set_feeds_net_policy`, `Fetcher`, `Resolver`, `SystemResolver`, `Validators`, `FetchOutcome`, `feed_read`, `feed_poll`
+  `FeedEntry`, `FeedCursor`, `FeedPollResult`, `PollStatus`, `FeedError`, `FeedsError`, `FeedClient`, `FeedsNetPolicy`, `set_feeds_net_policy`, `Fetcher`, `Resolver`, `SystemResolver`, `Validators`, `FetchOutcome`, `IpNet`, `ParsedFeed`, `ParsedEntry`, `parse_feed` (sous `feeds-sanitize` pour l'analyse), `feed_read`, `feed_poll`
   `miryad_connectors::set_client_name` (ré-export)
   Sous `rhai` : `feeds_rhai_register` (`feed_read`, `feed_poll`), `feeds_module` (`read`, `poll`, appelables seulement
     qualifiés)
