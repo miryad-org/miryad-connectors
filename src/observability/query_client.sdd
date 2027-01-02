@@ -30,6 +30,10 @@ Can modify:
   /src/lib.rs — déclarations de modules et ré-export de `set_client_name`
 
 Must:
+  0.2.0 (issue miryad-connectors#3) : `stream_query` rend hors de tout runtime tokio le même résultat que sous un runtime
+    multi-thread (succès, erreur typée ou `Timeout`), sans panique. Un seul `vynil_core::rt::Bridge` (vynil-core 0.12) tient
+    l'envoi et toutes les lectures, corps d'un 400 compris, et chaque `tokio::time::timeout` est construit dans le futur passé
+    au pont. `vynil-core` passe à `0.12`.
   Portage depuis `vynil-core` 0.11.0 (DSD `miryad-connectors/observability`). Cette section prévaut sur le reste de la
     spec, repris de l'origine : y lire `crate::` comme `miryad_connectors::`, et `Error::Query(QueryError::X)` comme
     `QueryError::X`. Les renvois à `../vyvil-core.sdd`, `./docs/` et aux issues sont ceux du dépôt d'origine.
@@ -136,7 +140,13 @@ Handles:
     2026-11-18. Une réponse de forme inattendue (`status: "error"` sans `errorType` connu, JSON non
     conforme) rend `BadResponse`, jamais une panique.
 
+Scenario: stream_query hors runtime
+  Given un test hors de tout runtime tokio et un serveur qui répond 200, puis 400, puis un corps bloqué (200 et 400)
+  When `stream_query` est appelé
+  Then il rend le résultat, l'erreur de syntaxe avec le message du serveur, puis `Timeout`, sans panique
+
 Tasks:
+  [ ] 0.2.0 issue #3 : pont `rt::Bridge` dans `stream_query` ; attend la publication de vynil-core 0.12 ; tests d'abord.
   [x] Porter depuis le tag `v0.11.0`, dans cet ordre :
     1. copier `src/query_client.rs` et `tests/query_client_wall_clock.rs` à l'identique (`git show`, jamais retapés) ;
     2. adapter le strict nécessaire pour compiler, tests repris verts ;
