@@ -208,7 +208,11 @@ fn parse_uint<T: std::str::FromStr>(raw: &OsString, name: &'static str) -> Resul
 /// Normalise une URL de flux (`./policy.sdd`, `Must`) : schéma `http` ou `https`, hôte présent,
 /// ni nom d'utilisateur ni mot de passe, forme normalisée de 2048 octets au plus ; le fragment
 /// est retiré, le chemin et la requête intacts. Appelant : `./fetch.rs` (case F6).
-pub(crate) fn normalize_url(raw: &str) -> Result<reqwest::Url, FeedsError> {
+///
+/// # Errors
+///
+/// [`FeedsError::InvalidUrl`] quand l'une de ces règles n'est pas tenue.
+pub fn normalize_url(raw: &str) -> Result<reqwest::Url, FeedsError> {
     let mut url = reqwest::Url::parse(raw).map_err(|_| FeedsError::InvalidUrl)?;
     let scheme = url.scheme();
     if scheme != "http" && scheme != "https" {
@@ -234,7 +238,8 @@ pub(crate) fn normalize_url(raw: &str) -> Result<reqwest::Url, FeedsError> {
 /// étapes. Les formes `64:ff9b::/96` et `2002::/16` ne sont **pas** ramenées aux étapes 1 à 3 :
 /// leur IPv4 embarquée n'intervient qu'à l'étape 4, pour le seul verdict de publicité.
 /// Appelant : `./fetch.rs` (case F6).
-pub(crate) fn address_allowed(policy: &FeedsNetPolicy, host: &str, address: IpAddr) -> bool {
+#[must_use]
+pub fn address_allowed(policy: &FeedsNetPolicy, host: &str, address: IpAddr) -> bool {
     let address = collapse_mapped(address);
     // 1 — deny l'emporte sur toute autorisation.
     if policy.denied_cidrs.iter().any(|denied| denied.contains(&address)) {

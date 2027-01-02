@@ -44,8 +44,6 @@ use tracing::warn;
 #[cfg(feature = "rhai")]
 use vynil_core::chrono::DateTimeHandler;
 
-use crate::feeds::policy::normalize_url;
-
 // ── Garde réseau et analyse assainies (portées depuis miryad-core 0.15.0, `src/feeds/*.sdd`) ──
 // Modules privés : leur surface publique est ré-exportée à la racine du module `feeds`
 // (`src/feeds/policy.sdd`, `src/feeds/fetch.sdd`, `src/feeds/parse.sdd`, `Must` 0.2.0 : « Les
@@ -59,7 +57,7 @@ pub use fetch::{FetchOutcome, Fetcher, Resolver, SystemResolver, Validators};
 #[cfg(feature = "feeds-sanitize")]
 #[cfg_attr(docsrs, doc(cfg(feature = "feeds-sanitize")))]
 pub use parse::{ParsedEntry, ParsedFeed, parse_feed};
-pub use policy::{FeedsNetPolicy, IpNet};
+pub use policy::{FeedsNetPolicy, IpNet, address_allowed, normalize_url};
 
 // Aides communes aux faces Rhai des clients (`src/script.sdd`) : `documented`, `RhaiRes`,
 // `rhai_err`, `rhai_err_str`. `Target` et `register_free_at` restent ici.

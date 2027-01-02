@@ -102,7 +102,7 @@ Must not:
   Sortir sur le réseau autrement que par @Fetcher.
 
 Exposes:
-  `FeedEntry`, `FeedCursor`, `FeedPollResult`, `PollStatus`, `FeedError`, `FeedsError`, `FeedClient`, `FeedsNetPolicy`, `set_feeds_net_policy`, `Fetcher`, `Resolver`, `SystemResolver`, `Validators`, `FetchOutcome`, `IpNet`, `ParsedFeed`, `ParsedEntry`, `parse_feed` (sous `feeds-sanitize` pour l'analyse), `feed_read`, `feed_poll`
+  `FeedEntry`, `FeedCursor`, `FeedPollResult`, `PollStatus`, `FeedError`, `FeedsError`, `FeedClient`, `FeedsNetPolicy`, `set_feeds_net_policy`, `Fetcher`, `normalize_url`, `address_allowed`, `Resolver`, `SystemResolver`, `Validators`, `FetchOutcome`, `IpNet`, `ParsedFeed`, `ParsedEntry`, `parse_feed` (sous `feeds-sanitize` pour l'analyse), `feed_read`, `feed_poll`
   `miryad_connectors::set_client_name` (ré-export)
   Sous `rhai` : `feeds_rhai_register` (`feed_read`, `feed_poll`), `feeds_module` (`read`, `poll`, appelables seulement
     qualifiés)
