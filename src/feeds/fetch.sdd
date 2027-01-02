@@ -41,4 +41,5 @@ Depends on:
   ./policy.sdd, ./mod.sdd, @reqwest, @tokio, @tracing, @async_trait.
 
 Tasks:
-  [ ] 0.2.0 portage depuis miryad-core avec ses tests.
+  [x] 0.2.0 portage depuis miryad-core avec ses tests.
+    Validé 2027-01-02 (validator Sonnet PASS).

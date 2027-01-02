@@ -120,7 +120,8 @@ Scenario: un script ne joint pas un service interne
   Then chacun échoue sans qu'aucune requête n'arrive ; avec l'adresse autorisée par la politique, la lecture réussit
 
 Tasks:
-  [ ] 0.2.0 garde réseau sur `feed_read`, `feed_poll` et @FeedClient ; tests d'abord.
+  [x] 0.2.0 garde réseau sur `feed_read`, `feed_poll` et @FeedClient ; tests d'abord.
+    Validé 2027-01-02 (validator Sonnet PASS).
   [x] Porter depuis `vynil-core`, tag `v0.11.0`, dans cet ordre :
     1. copier `src/feeds.rs` et `src/feeds_mock.rs` à l'identique, tests compris (copie par `git show`, jamais
       retapée) ;

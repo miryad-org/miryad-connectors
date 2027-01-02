@@ -22,7 +22,7 @@ Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). API instable av
 ### Changé
 
 - `feeds` : `FeedsNetPolicy`, `IpNet`, `Fetcher`, `Resolver`, `SystemResolver`, `Validators`,
-  `FetchOutcome` et `FeedsError` deviennent publics sous `miryad_connectors::feeds`.
+  `FetchOutcome`, `normalize_url`, `address_allowed` et `FeedsError` deviennent publics sous `miryad_connectors::feeds`.
 - `feeds` : **rupture** — `feed_read`, `feed_poll` et `FeedClient` ne sortent plus que par le
   récupérateur gardé `Fetcher` : plus aucune requête par `vynil-core::http`. La politique est
   celle que l'hôte pose (`set_feeds_net_policy`), sinon les variables `MIRYAD_FEEDS_*`

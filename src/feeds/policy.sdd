@@ -40,4 +40,5 @@ Depends on:
   ./mod.sdd, @ipnet, @reqwest::Url.
 
 Tasks:
-  [ ] 0.2.0 portage depuis miryad-core avec ses tests.
+  [x] 0.2.0 portage depuis miryad-core avec ses tests.
+    Validé 2027-01-02 (validator Sonnet PASS).
