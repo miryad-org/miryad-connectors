@@ -25,6 +25,19 @@ References:
     d'annulation), `error_chain`, `chrono::DateTimeHandler` (sous `rhai`)
 
 Must:
+  `FeedsError` : `InvalidUrl`, `FeedUnavailable` (`MRD-FEEDS-002`), `InvalidConfig` (`MRD-FEEDS-004`) ; codes et messages
+    de miryad-core 0.15.0. Dans `FeedError`, une URL refusée à la normalisation rend `Invalid`, une configuration
+    illisible rend `Other`.
+  0.2.0, **garde réseau** (./policy.sdd, ./fetch.sdd) : `feed_read`, `feed_poll` et @FeedClient ne sortent que par @Fetcher ;
+    plus aucune requête par `vynil-core::http`. La politique est celle que l'hôte pose (`set_feeds_net_policy`, ou à défaut
+    les variables `MIRYAD_FEEDS_*` lues par `FeedsNetPolicy::from_env`), sinon le défaut : adresses publiques seules, bornes
+    par défaut. Une adresse refusée rend la même erreur fixe qu'une panne. Rupture assumée avec le portage d'origine : un
+    script ne lit plus une adresse privée sans autorisation de l'hôte. Le `rt::block_on` et le jeton d'annulation restent.
+    **Erreur réseau unique** (décision 2027-01-02) : tout échec de @Fetcher (adresse refusée, résolution, redirection,
+      statut, taille, délai, transport) devient @FeedError::Unavailable, au message fixe de `FeedsError::FeedUnavailable`.
+      Les variantes `Transport` et `Status` sont retirées.
+    **Client hôte retiré** (décision 2027-01-02) : `FeedClient::with_rest_client` disparaît ; `FeedClient::new()` et
+      `Default` restent.
   Portage fidèle : noms publics, sémantiques, curseur, codes et messages d'erreur sont ceux de l'origine. Seuls changent
     les chemins (`miryad_connectors::feeds`), le type d'erreur, l'enregistrement Rhai (les aides
     `Target` / `register_free_at` de `vynil-core` sont privées : les refaire localement) et le point « sans URL dans les
@@ -59,21 +72,19 @@ Must:
     Curseur `{ v: 1, etag, last_modified, seen, since }`, opaque pour l'appelant : optimisation de transport, pas une
       garantie. Perdu, il coûte un téléchargement complet, jamais une erreur.
     Curseur de version différente de 1, ou champ de mauvais type : @FeedError::Cursor.
-    @FeedClient : `read` et `poll` async, sans `rt::block_on`, annulables par abandon du futur. `with_rest_client` :
-      le modèle fournit en-têtes, CA et mTLS, son URL de base est ignorée. `Debug` sans en-tête (`<redacted>`).
+    @FeedClient : `read` et `poll` async, sans `rt::block_on`, annulables par abandon du futur.
     Les fonctions synchrones pontent une seule fois, par un futur unique (envoi, statut et corps).
 
   Erreurs (`FeedError`, `Debug` + `thiserror::Error`, jamais de panique) :
     `Invalid(String)` → `FEED-001 invalid feed: {0}` : corps qui n'est pas un flux, URL illisible ou sans hôte
     `Cursor(String)` → `FEED-002 invalid feed cursor: {0}`
-    `Transport(reqwest::Error)` → `Reqwest error: {0}` : délai, injoignable, TLS, corps interrompu
-    `Status { status: u16, message: String }` → `Get query failed: {status}` : statut non 2xx hors `304`
+    `Unavailable` → message de `FeedsError::FeedUnavailable` (`MRD-FEEDS-002`) : tout échec réseau ou refus de la garde
     `Cancelled` → `CANCEL-001 operation cancelled` : annulation par le jeton de `vynil-core` pendant un appel synchrone
     `Other(String)` → `Error: {0}` : pont tokio refusé, autre erreur de `vynil-core`
     En script, l'erreur arrive avec sa chaîne `source()` complète (`vynil_core::error_chain`).
 
-  Sans URL dans les erreurs : retirer l'URL de toute `reqwest::Error` (`without_url`) avant de la porter — une URL de
-    flux privé peut garder un jeton dans sa query (DSD `miryad-connectors` `NFR-3`). Écart voulu avec l'origine.
+  Sans URL dans les erreurs : aucune erreur ne porte d'URL — une URL de flux privé peut garder un jeton dans sa query
+    (DSD `miryad-connectors` `NFR-3`). Écart voulu avec l'origine.
 
   Identité de l'hôte : `vynil-core` panique si une requête part avant `set_client_name`. Toute requête réelle vérifie
     d'abord `vynil_core::client_name_is_set()` et rend sinon @FeedError::Other, dont le message nomme
@@ -88,10 +99,10 @@ Must not:
   Câbler la face Rhai d'office : l'hôte l'enregistre.
   Laisser un en-tête d'authentification, des identifiants d'URL ou une query dans un message d'erreur ou un log émis par
     ce fichier.
-  Ajouter une garde réseau : évolution distincte, après le portage.
+  Sortir sur le réseau autrement que par @Fetcher.
 
 Exposes:
-  `FeedEntry`, `FeedCursor`, `FeedPollResult`, `PollStatus`, `FeedError`, `FeedClient`, `feed_read`, `feed_poll`
+  `FeedEntry`, `FeedCursor`, `FeedPollResult`, `PollStatus`, `FeedError`, `FeedsError`, `FeedClient`, `FeedsNetPolicy`, `set_feeds_net_policy`, `Fetcher`, `normalize_url`, `address_allowed`, `Resolver`, `SystemResolver`, `Validators`, `FetchOutcome`, `IpNet`, `ParsedFeed`, `ParsedEntry`, `parse_feed` (sous `feeds-sanitize` pour l'analyse), `feed_read`, `feed_poll`
   `miryad_connectors::set_client_name` (ré-export)
   Sous `rhai` : `feeds_rhai_register` (`feed_read`, `feed_poll`), `feeds_module` (`read`, `poll`, appelables seulement
     qualifiés)
@@ -103,7 +114,14 @@ Returns:
   Script : `feed_read` → `array` de maps ; `feed_poll` → `map { entries, cursor, status }`, `status` valant `"new"` ou
     `"not_modified"`
 
+Scenario: un script ne joint pas un service interne
+  Given la politique par défaut et un serveur de flux local
+  When `feed_read` et `feed_poll` visent son adresse, puis un nom qui y résout, puis une redirection vers elle
+  Then chacun échoue sans qu'aucune requête n'arrive ; avec l'adresse autorisée par la politique, la lecture réussit
+
 Tasks:
+  [x] 0.2.0 garde réseau sur `feed_read`, `feed_poll` et @FeedClient ; tests d'abord.
+    Validé 2027-01-02 (validator Sonnet PASS).
   [x] Porter depuis `vynil-core`, tag `v0.11.0`, dans cet ordre :
     1. copier `src/feeds.rs` et `src/feeds_mock.rs` à l'identique, tests compris (copie par `git show`, jamais
       retapée) ;
@@ -173,9 +191,9 @@ Scenario: flux invalide, injoignable, statut d'erreur
   Given un serveur répondant `200` et `not xml`
   Then `feed_read` échoue en `Invalid`
   Given un serveur qui ferme la connexion sans réponse
-  Then l'échec est `Transport`
+  Then l'échec est `Unavailable`
   Given un serveur répondant `500`
-  Then l'échec est `Status` de statut `500`
+  Then l'échec est `Unavailable`, au même message
 
 Scenario: le jeton de la query ne fuit pas
   Given l'URL `http://127.0.0.1:<port fermé>/feed?token=s3cr3t`
@@ -191,12 +209,6 @@ Scenario: FeedClient::poll équivaut à feed_poll
   Given un serveur servant un flux avec `ETag: "a"`
   When deux `poll` successifs sont attendus, puis les mêmes appels faits par `feed_poll`
   Then les deux voies rendent `New` puis `NotModified` avec les mêmes valeurs
-
-Scenario: le modèle de client porte l'authentification sans la divulguer
-  Given un `RestClient` portant `add_header_bearer("s3cr3t")` passé à `with_rest_client`
-  When `read` interroge un serveur qui consigne les en-têtes
-  Then la requête porte `Authorization: Bearer s3cr3t`
-  And ni le `Debug` du client ni aucune erreur ne contient `s3cr3t`
 
 Scenario: identité non configurée
   Given un processus où `set_client_name` n'a jamais été appelé

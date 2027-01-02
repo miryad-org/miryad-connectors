@@ -1,0 +1,44 @@
+Spec: policy — règles de la garde réseau, URL et environnement
+
+Platform: Rust/miryad-core/lib — `std::net`, `ipnet` ; feature `feeds`
+
+Purpose:
+  Les règles **pures** de la garde réseau (DSD `miryad-core/feeds`, `FR-5`, `FR-10`, `DEC-2`, `DEC-6`) : quelle URL est acceptable, quelle adresse est joignable, quels plafonds, et ce que l'environnement remplace. Aucune entrée-sortie ; ./fetch.sdd les applique. Fichier neuf.
+
+Owns:
+  ./policy.rs
+
+References:
+  /dsd/miryad-core/feeds.md — `FR-5`, `FR-10`, `DEC-2`, `DEC-6`, `AC-5`, `AC-9` ; ./fetch.sdd, ./mod.sdd — appelants ; ./mod.sdd — `001`, `004`
+
+Exposes:
+  `pub use ipnet::IpNet;` — l'hôte construit les listes sans déclarer la dépendance.
+  `FeedsNetPolicy` — `pub struct { allowed_cidrs: Vec<ipnet::IpNet>, allowed_hosts: BTreeSet<String>, denied_cidrs: Vec<ipnet::IpNet>, max_bytes: usize, timeout_secs: u64, max_redirects: u8 }`, `Clone`, `Debug`, `PartialEq`, `Eq`.
+    `Default` : listes vides, `2_097_152`, `10`, `3`.
+  `FeedsNetPolicy::with_env(self, lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<Self, FeedsError>` — applique les variables, puis valide.
+  `pub fn normalize_url(raw: &str) -> Result<reqwest::Url, FeedsError>`.
+  `pub fn address_allowed(policy: &FeedsNetPolicy, host: &str, address: IpAddr) -> bool`.
+
+Must:
+  0.2.0 : porté depuis miryad-core 0.15.0 (`src/feeds/policy.sdd`). Les éléments deviennent publics sous `miryad_connectors::feeds` ; `InvalidUrl` et `InvalidConfig` sont des variantes de l'erreur de ce module, aux mêmes messages fixes. La politique par défaut n'autorise que les adresses publiques.
+  Variables (`FR-10`) : `MIRYAD_FEEDS_ALLOWED_CIDRS`, `MIRYAD_FEEDS_ALLOWED_HOSTS`, `MIRYAD_FEEDS_DENIED_CIDRS` (listes séparées par des virgules, espaces autour ignorés), `MIRYAD_FEEDS_MAX_BYTES`, `MIRYAD_FEEDS_TIMEOUT_SECS`, `MIRYAD_FEEDS_MAX_REDIRECTS` (entiers décimaux).
+    Une variable posée **remplace** la valeur reçue ; absente, la valeur reçue reste. Une liste posée vide ou blanche vide la liste. Non Unicode, élément de liste vide ou illisible, entier illisible : `InvalidConfig(<nom de la variable>)`.
+  Après application, valider : `max_bytes` dans `1..=16_777_216`, `timeout_secs` dans `1..=300`, `max_redirects` au plus `10`, hôtes autorisés non vides sans `/` ni espace (comparés en minuscules). Sinon `InvalidConfig(<nom de la variable correspondante>)`.
+  `normalize_url` : analyse par `Url` ; accepte seulement `http` ou `https`, un hôte présent, ni nom d'utilisateur ni mot de passe, une forme normalisée de 2048 octets au plus ; retire le fragment ; ne touche ni au chemin ni à la requête. Sinon `InvalidUrl` (`001`).
+  `address_allowed`, dans cet ordre : (1) adresse dans `denied_cidrs` → faux ; (2) `host` (minuscules) dans `allowed_hosts` → vrai ; (3) adresse dans `allowed_cidrs` → vrai ; (4) sinon vrai si et seulement si l'adresse est **publique**.
+    Une adresse IPv4 portée par `::ffff:0:0/96` est d'abord ramenée à l'IPv4, pour les quatre étapes.
+  Non publique en IPv4 : `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/4`, `240.0.0.0/4`.
+  IPv6 : publique seulement dans `2000::/3`, hors `2001::/32`, `2001:db8::/32` et `3fff::/20`. Une adresse de `64:ff9b::/96` ou de `2002::/16` prend le verdict de l'IPv4 qu'elle embarque (à l'étape 4) ; tout le reste est non public.
+
+Must not:
+  Lire l'environnement du processus : `lookup` est le seul accès (les tests ne modifient jamais l'environnement, `unsafe` étant interdit). Résoudre un nom. Inclure une valeur de variable ou une URL dans une erreur ou une trace.
+
+Raises:
+  `FeedsError::InvalidUrl`, `FeedsError::InvalidConfig`.
+
+Depends on:
+  ./mod.sdd, @ipnet, @reqwest::Url.
+
+Tasks:
+  [x] 0.2.0 portage depuis miryad-core avec ses tests.
+    Validé 2027-01-02 (validator Sonnet PASS).

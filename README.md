@@ -19,11 +19,24 @@ Disponible :
 - `feeds` — lecteur de flux RSS/Atom ([src/feeds/mod.sdd](src/feeds/mod.sdd)). Face Rust : `feed_read(url,
   since)` sans état, `feed_poll(url, cursor)` à curseur opaque versionné (fetch conditionnel `ETag`
   / `Last-Modified`, entrées nouvelles par guid), le client async `FeedClient` et les types
-  normalisés `FeedEntry` / `FeedCursor` ; erreurs typées sans URL (`FEED-001`, `FEED-002`). Face
-  Rhai (features `feeds` + `rhai`) : `feed_read` / `feed_poll` en script, ou le module qualifié
-  `feeds::read` / `feeds::poll` ; `metadata` ajoute commentaires, noms de paramètres et types de
-  retour aux inscriptions. Toute requête réelle exige `set_client_name` au préalable (ré-exporté à
-  la racine de la crate), sinon `FeedError::Other` le nomme.
+  normalisés `FeedEntry` / `FeedCursor` ; erreurs typées sans URL (`FEED-001` pour une URL ou un
+  corps illisible, `FEED-002` pour un curseur mal formé). Face Rhai (features `feeds` + `rhai`) :
+  `feed_read` / `feed_poll` en script, ou le module qualifié `feeds::read` / `feeds::poll` ;
+  `metadata` ajoute commentaires, noms de paramètres et types de retour aux inscriptions. Toute
+  requête réelle exige `set_client_name` au préalable (ré-exporté à la racine de la crate), sinon
+  `FeedError::Other` le nomme. Garde réseau : toute requête part par le récupérateur `Fetcher`,
+  qui juge chaque adresse résolue à chaque saut et ignore les mandataires `HTTP_PROXY` /
+  `HTTPS_PROXY` — par défaut, seules les adresses publiques sont jointes : adresses privées,
+  loopback et liens locaux sont refusés. La politique se pose par `set_feeds_net_policy`
+  (`FeedsNetPolicy` : listes d'autorisation et d'interdiction, plafonds), sinon elle se lit des
+  variables `MIRYAD_FEEDS_ALLOWED_CIDRS`, `MIRYAD_FEEDS_ALLOWED_HOSTS`, `MIRYAD_FEEDS_DENIED_CIDRS`,
+  `MIRYAD_FEEDS_MAX_BYTES`, `MIRYAD_FEEDS_TIMEOUT_SECS` et `MIRYAD_FEEDS_MAX_REDIRECTS`, sinon le
+  défaut s'applique : adresses publiques seules, 2 Mio par corps, 10 secondes par récupération, 3
+  redirections au plus. Tout échec réseau — adresse refusée, résolution, redirection, statut,
+  taille, délai, transport — rend l'erreur unique `FeedError::Unavailable`, au message fixe
+  `MRD-FEEDS-002` qui ne porte ni URL, ni adresse, ni statut. Feature `feeds-sanitize` (implique
+  `feeds`) : analyse assainie des flux (`parse_feed`, `ParsedFeed`, `ParsedEntry`), HTML tiers
+  neutralisé et bornes tenues.
 - `prometheus` — connecteur de lecture d'une API compatible Prometheus (Prometheus, Mimir, Thanos,
   VictoriaMetrics) ([src/observability/prometheus.sdd](src/observability/prometheus.sdd)), sur le noyau partagé `query_client` :
   face Rust `PrometheusClient::query` / `query_range` et la forme normalisée `SeriesResult` ; face
