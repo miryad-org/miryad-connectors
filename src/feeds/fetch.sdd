@@ -1,0 +1,44 @@
+Spec: fetch — récupération HTTP sous garde réseau
+
+Platform: Rust/miryad-core/lib — reqwest, `tokio::net` ; feature `feeds`
+
+Purpose:
+  La seule sortie réseau du module (DSD `miryad-core/feeds`, `FR-5`, `FR-6`, `DEC-2`) : résoudre, vérifier chaque adresse, épingler, suivre les redirections une à une, borner la durée et la taille, honorer les requêtes conditionnelles. Fichier neuf.
+
+Owns:
+  ./fetch.rs
+
+References:
+  /dsd/miryad-core/feeds.md — `FR-5`, `FR-6`, `DEC-9`, `AC-5` ; ./policy.sdd — les règles ; ./error.sdd — `FeedUnavailable` (`002`)
+
+Exposes:
+  `pub(crate) trait Resolver: Send + Sync` — `async fn resolve(&self, host: &str, port: u16) -> std::io::Result<Vec<IpAddr>>` ; `pub(crate) struct SystemResolver` (`tokio::net::lookup_host`).
+  `pub(crate) struct Fetcher` — `new(policy: FeedsNetPolicy, resolver: Arc<dyn Resolver>) -> Self`, `Clone`.
+  `pub(crate) struct Validators { etag: Option<String>, last_modified: Option<String> }` (`Default`).
+  `pub(crate) enum FetchOutcome { NotModified, Fetched { body: Vec<u8>, validators: Validators } }`.
+  `Fetcher::fetch(&self, url: &reqwest::Url, validators: &Validators) -> Result<FetchOutcome, FeedsError>`.
+
+Must:
+  0.2.0 : porté depuis miryad-core 0.15.0 (`src/feeds/fetch.sdd`). Les éléments deviennent publics ; le `User-Agent` est le nom de client posé par `set_client_name`, sinon `miryad-connectors/<version>`, et l'hôte peut le fixer.
+  Une seule échéance de `timeout_secs` couvre tout l'appel : résolutions, redirections et lecture du corps.
+  À **chaque** saut, URL d'origine comprise : repasser l'URL par `normalize_url` ; hôte littéral IP : le juger directement, sans résolution ; nom : résoudre, puis exiger au moins une adresse et que **toutes** passent `address_allowed`, sinon refuser.
+  Se connecter aux seules adresses jugées : un client par saut, `resolve_to_addrs` sur ces adresses, `no_proxy()` (un mandataire résoudrait à notre place), redirections automatiques désactivées.
+  Envoyer `User-Agent: miryad-core/<version>`, `Accept` des types de flux (`application/atom+xml, application/rss+xml, application/feed+json, application/xml, text/xml;q=0.9, */*;q=0.1`), et `If-None-Match` / `If-Modified-Since` quand les validateurs les portent.
+    Un validateur illisible comme en-tête est ignoré.
+  `301`, `302`, `303`, `307`, `308` : `Location` (relative résolue contre l'URL courante), au plus `max_redirects` redirections suivies.
+  `304` : `NotModified`. `200` : refuser si la longueur annoncée dépasse `max_bytes`, puis lire par morceaux et refuser dès que le cumul **reçu** la dépasse ; rendre le corps brut et les en-têtes `ETag` (1024 octets au plus) et `Last-Modified` (128 au plus), absents s'ils débordent.
+  Tout autre statut, toute erreur et tout refus rendent `FeedUnavailable`. Tracer en `tracing::debug!` une **catégorie** fixe (`address`, `resolve`, `redirect`, `status`, `size`, `timeout`, `transport`, `url`).
+  **Amendement 2026-11-29 (DSD `feeds` `OI-8`)** : l'hôte littéral se reconnaît à la forme **typée** de l'URL (`Url::host()`), pas à la lecture de `host_str()`, qui rend une adresse IPv6 entre crochets. Une adresse littérale IPv4 ou IPv6 est jugée sans résolution ;
+    le nom d'hôte comparé aux listes d'une adresse IPv6 est l'adresse **sans crochets**. La règle vaut pour l'URL d'origine comme pour chaque redirection.
+
+Must not:
+  Tracer ou rendre une URL, un hôte, une adresse, un en-tête, un statut ou un corps. Envoyer un cookie, un `Authorization` ou un `Referer`. Réutiliser un client d'un saut à l'autre. Lire un corps d'erreur.
+
+Raises:
+  `FeedsError::FeedUnavailable`.
+
+Depends on:
+  ./policy.sdd, ./error.sdd, @reqwest, @tokio, @tracing, @async_trait.
+
+Tasks:
+  [ ] 0.2.0 portage depuis miryad-core avec ses tests.

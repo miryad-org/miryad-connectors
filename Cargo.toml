@@ -1,6 +1,6 @@
 [package]
 name = "miryad-connectors"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 description = "Standard protocol clients for the miryad ecosystem, with an async Rust face and an optional Rhai face"
 license = "BSD-3-Clause"

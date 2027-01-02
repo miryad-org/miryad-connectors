@@ -25,6 +25,11 @@ References:
     d'annulation), `error_chain`, `chrono::DateTimeHandler` (sous `rhai`)
 
 Must:
+  0.2.0, **garde réseau** (./policy.sdd, ./fetch.sdd) : `feed_read`, `feed_poll` et @FeedClient ne sortent que par @Fetcher ;
+    plus aucune requête par `vynil-core::http`. La politique est celle que l'hôte pose (`set_feeds_net_policy`, ou à défaut
+    les variables `MIRYAD_FEEDS_*` lues par `FeedsNetPolicy::from_env`), sinon le défaut : adresses publiques seules, bornes
+    par défaut. Une adresse refusée rend la même erreur fixe qu'une panne. Rupture assumée avec le portage d'origine : un
+    script ne lit plus une adresse privée sans autorisation de l'hôte. Le `rt::block_on` et le jeton d'annulation restent.
   Portage fidèle : noms publics, sémantiques, curseur, codes et messages d'erreur sont ceux de l'origine. Seuls changent
     les chemins (`miryad_connectors::feeds`), le type d'erreur, l'enregistrement Rhai (les aides
     `Target` / `register_free_at` de `vynil-core` sont privées : les refaire localement) et le point « sans URL dans les
@@ -103,7 +108,13 @@ Returns:
   Script : `feed_read` → `array` de maps ; `feed_poll` → `map { entries, cursor, status }`, `status` valant `"new"` ou
     `"not_modified"`
 
+Scenario: un script ne joint pas un service interne
+  Given la politique par défaut et un serveur de flux local
+  When `feed_read` et `feed_poll` visent son adresse, puis un nom qui y résout, puis une redirection vers elle
+  Then chacun échoue sans qu'aucune requête n'arrive ; avec l'adresse autorisée par la politique, la lecture réussit
+
 Tasks:
+  [ ] 0.2.0 garde réseau sur `feed_read`, `feed_poll` et @FeedClient ; tests d'abord.
   [x] Porter depuis `vynil-core`, tag `v0.11.0`, dans cet ordre :
     1. copier `src/feeds.rs` et `src/feeds_mock.rs` à l'identique, tests compris (copie par `git show`, jamais
       retapée) ;
